@@ -19,17 +19,17 @@ function authView(mode='login'){
  <form id="af">${su?'<label>Full name<input id="n" required></label>':''}
  <label>Email<input id="e" type="email" required autocomplete="email"></label>
  <label>Password (8+ characters)<input id="p" type="password" minlength="8" required autocomplete="${su?'new-password':'current-password'}"></label>
- ${su?`<div class="cols"><label>Branch<select id="b">${BR.map(x=>`<option>${x}</option>`).join('')}</select></label>
+ ${su?`<label style="flex-direction:row;align-items:center;gap:8px"><input id="adm" type="checkbox"> Admin account</label><div id="stu-fields" class="cols"><label>Branch<select id="b">${BR.map(x=>`<option>${x}</option>`).join('')}</select></label>
  <label>CGPA<input id="g" type="number" step="0.01" min="0" max="10" value="7.5" required></label>
  <label>Active backlogs<input id="k" type="number" min="0" value="0" required></label></div>`:''}
  <div class="err" id="er" role="alert"></div>
  <button class="btn" id="go">${su?'Create account':'Log in'}</button>
  <button class="btn ghost" type="button" id="sw">${su?'I already have an account':'Create an account'}</button></form></div>`;
- $('#sw').onclick=()=>authView(su?'login':'signup');
+ $('#sw').onclick=()=>authView(su?'login':'signup');if(su)$('#adm').onchange=e=>{const s=!e.target.checked;$('#stu-fields').style.display=s?'':'none';$('#g').required=s;$('#k').required=s;};
  $('#af').addEventListener('submit',e=>{e.preventDefault();$('#go').click()});
  $('#go').onclick=async()=>{if(!$('#af').reportValidity())return;
   const body={email:$('#e').value,password:$('#p').value};
-  if(su)Object.assign(body,{name:$('#n').value,branch:$('#b').value,cgpa:+$('#g').value,backlogs:+$('#k').value});
+  if(su){const isAdm=$('#adm')?.checked;Object.assign(body,isAdm?{name:$('#n').value}:{name:$('#n').value,branch:$('#b').value,cgpa:+$('#g').value,backlogs:+$('#k').value});}
   try{user=await api('POST','/auth/'+mode,body);tab='dash';render()}catch(e){$('#er').textContent=e.message}}}
 
 const views={dash,code,co,mock,batch,me};
