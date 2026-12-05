@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>PlaceReady – Campus placement & interview prep</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;600;800&display=swap">
+<style>
+:root{--bg:#f3f1ec;--surf:#fff;--ink:#14213d;--mut:#5d6779;--line:#d9d5ca;--acc:#14213d;--hi:#ffd23f;--ok:#1b7f5c;--bad:#b3362f;--warn:#a86a00;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f1626;--surf:#18223a;--ink:#eef0f5;--mut:#9aa5ba;--line:#2b3754;--acc:#ffd23f;--hi:#ffd23f;--ok:#4cc79a;--bad:#ff8077;--warn:#f0b34a}}
+:root[data-theme="dark"]{--bg:#0f1626;--surf:#18223a;--ink:#eef0f5;--mut:#9aa5ba;--line:#2b3754;--acc:#ffd23f;--hi:#ffd23f;--ok:#4cc79a;--bad:#ff8077;--warn:#f0b34a}
+*{box-sizing:border-box}html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Bricolage Grotesque",system-ui,sans-serif}
+h1,h2,h3{margin:0;line-height:1.15}h2{font-size:1.5rem;font-weight:800;margin-bottom:12px}h3{font-size:1.05rem;font-weight:600}
+button,input,select{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--hi);outline-offset:2px}
+.wrap{max-width:980px;margin:0 auto;padding:16px}
+input,select{width:100%;padding:10px 12px;border:1.5px solid var(--line);border-radius:6px;background:var(--surf)}
+label{display:block;font-size:.85rem;color:var(--mut);margin-bottom:10px}label input,label select{margin-top:4px}
+.btn{background:var(--acc);color:var(--bg);border:0;padding:10px 16px;border-radius:6px;font-weight:600;cursor:pointer}
+html[data-theme="dark"] .btn,.dk .btn{color:#14213d}
+.btn.ghost{background:transparent;color:var(--ink);border:1.5px solid var(--line)}
+.btn.sm{padding:5px 10px;font-size:.85rem}
+.panel{background:var(--surf);border:1.5px solid var(--line);border-radius:10px;padding:16px;margin-bottom:16px}
+.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+.stat{border-left:5px solid var(--hi);padding:4px 12px}.stat b{display:block;font-size:2rem;font-weight:800;line-height:1.1}.stat span{color:var(--mut);font-size:.85rem}
+nav{display:flex;gap:4px;overflow-x:auto;border-bottom:2px solid var(--ink);margin-bottom:16px}
+nav button{background:none;border:0;padding:10px 14px;cursor:pointer;font-weight:600;color:var(--mut);white-space:nowrap}
+nav button[aria-selected=true]{color:var(--ink);box-shadow:inset 0 -5px 0 var(--hi)}
+header.top{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0 16px}
+.logo{font-weight:800;font-size:1.3rem}.logo i{font-style:normal;background:var(--hi);color:#14213d;padding:0 6px;border-radius:4px}
+.row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--line);flex-wrap:wrap}
+.row:first-child{border-top:0}.mut{color:var(--mut);font-size:.88rem}
+.tag{font-size:.78rem;padding:2px 8px;border-radius:99px;border:1.5px solid currentColor;white-space:nowrap}
+.ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}
+.bar{height:10px;background:var(--line);border-radius:5px;overflow:hidden}.bar i{display:block;height:100%;background:var(--ink)}
+html[data-theme="dark"] .bar i{background:var(--hi)}
+.cols{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}
+.auth{max-width:380px;margin:8vh auto}.auth h1{font-size:2.4rem;font-weight:800;margin-bottom:6px}
+.err{color:var(--bad);min-height:1.4em;font-size:.9rem}
+svg text{fill:var(--mut);font-size:11px;font-family:inherit}
+.hide{display:none}
+</style>
+</head>
+<body>
+<div class="wrap" id="app"></div>
+<script>
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const mem={};
+const store={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return k in mem?mem[k]:d}},
+set(k,v){mem[k]=v;try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+const TOPICS=['Arrays','Strings','Trees','Graphs','DP','Recursion','SQL'];
+const SEED=[
+{id:'c1',name:'Northwind Tech',role:'SDE',pkg:12,cgpa:7.5,backlogs:0,branches:['CSE','IT','ECE'],date:'2026-12-18'},
+{id:'c2',name:'Helix Analytics',role:'Data Analyst',pkg:9,cgpa:7,backlogs:1,branches:['CSE','IT','ECE','EEE'],date:'2026-12-22'},
+{id:'c3',name:'Orbit Systems',role:'Embedded Engineer',pkg:8,cgpa:6.5,backlogs:0,branches:['ECE','EEE'],date:'2027-01-05'},
+{id:'c4',name:'Lumen Cloud',role:'Backend Engineer',pkg:18,cgpa:8.2,backlogs:0,branches:['CSE','IT'],date:'2027-01-12'},
+{id:'c5',name:'Granite Services',role:'Associate Engineer',pkg:5,cgpa:6,backlogs:2,branches:['CSE','IT','ECE','EEE','MECH'],date:'2027-01-20'}];
+let user=null,tab='dash';
+
+async function hash(p){const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(p));return[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')}
+const users=()=>store.get('pr_users',{});
+const key=k=>`pr_${user.email}_${k}`;
+const data=(k,d)=>store.get(key(k),d);
+const save=(k,v)=>store.set(key(k),v);
+const today=()=>new Date().toISOString().slice(0,10);
+
+function authView(mode='login'){
+ $('#app').innerHTML=`<div class="auth panel"><h1><span class="logo"><i>Place</i>Ready</span></h1>
+ <p class="mut">Track practice, check which companies you can sit for, and schedule mock interviews.</p>
+ <form id="af" onsubmit="return false">
+ ${mode==='signup'?`<label>Full name<input id="n" required></label>`:''}
+ <label>Email<input id="e" type="email" required autocomplete="email"></label>
+ <label>Password (6+ characters)<input id="p" type="password" minlength="6" required autocomplete="${mode==='signup'?'new-password':'current-password'}"></label>
+ ${mode==='signup'?`<div class="cols"><label>Branch<select id="b">${['CSE','IT','ECE','EEE','MECH'].map(x=>`<option>${x}</option>`).join('')}</select></label>
+ <label>CGPA<input id="g" type="number" step="0.01" min="0" max="10" value="7.5"></label>
+ <label>Active backlogs<input id="k" type="number" min="0" value="0"></label></div>`:''}
+ <div class="err" id="er" role="alert"></div>
+ <button class="btn" id="go">${mode==='signup'?'Create account':'Log in'}</button>
+ <button class="btn ghost" type="button" id="sw">${mode==='signup'?'I already have an account':'Create an account'}</button></form></div>`;
+ $('#sw').onclick=()=>authView(mode==='signup'?'login':'signup');
+ $('#go').onclick=async()=>{
+  const f=$('#af');if(!f.reportValidity())return;
+  const email=$('#e').value.trim().toLowerCase(),pw=await hash($('#p').value),U=users();
+  if(mode==='signup'){
+   if(U[email]){$('#er').textContent='That email already has an account. Log in instead.';return}
+   U[email]={name:$('#n').value.trim(),pw,branch:$('#b').value,cgpa:+$('#g').value,backlogs:+$('#k').value};
+   store.set('pr_users',U);
+  }else if(!U[email]||U[email].pw!==pw){$('#er').textContent='Email or password is incorrect.';return}
+  user={email,...U[email]};store.set('pr_session',email);render();
+ };
+}
+
+function render(){
+ const tabs=[['dash','Dashboard'],['code','Coding'],['co','Companies'],['mock','Mock interviews'],['me','Profile']];
+ $('#app').innerHTML=`<header class="top"><span class="logo"><i>Place</i>Ready</span>
+ <span><span class="mut">${esc(user.name)}</span> <button class="btn ghost sm" id="lo">Log out</button></span></header>
+ <nav role="tablist">${tabs.map(([k,l])=>`<button role="tab" aria-selected="${tab===k}" data-t="${k}">${l}</button>`).join('')}</nav>
+ <main id="v"></main>`;
+ document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{tab=b.dataset.t;render()});
+ $('#lo').onclick=()=>{store.set('pr_session',null);user=null;authView()};
+ ({dash,code,co,mock,me})[tab]();
+}
+
+const solved=()=>data('solved',[]);
+const mocks=()=>data('mocks',[]);
+const companies=()=>[...SEED,...data('customCo',[])];
+function elig(c){
+ const why=[];
+ if(user.cgpa<c.cgpa)why.push(`CGPA ${user.cgpa} is below the ${c.cgpa} minimum`);
+ if(user.backlogs>c.backlogs)why.push(`${user.backlogs} active backlogs; limit is ${c.backlogs}`);
+ if(!c.branches.includes(user.branch))why.push(`${user.branch} isn’t an eligible branch`);
+ return why;
+}
+function streak(){
+ const days=new Set(solved().map(s=>s.date));let n=0,d=new Date();
+ if(!days.has(d.toISOString().slice(0,10)))d.setDate(d.getDate()-1);
+ while(days.has(d.toISOString().slice(0,10))){n++;d.setDate(d.getDate()-1)}return n;
+}
+function weekChart(){
+ const s=solved(),out=[];
+ for(let i=6;i>=0;i--){const d=new Date();d.setDate(d.getDate()-i);const k=d.toISOString().slice(0,10);
+  out.push([d.toLocaleDateString('en',{weekday:'short'}),s.filter(x=>x.date===k).length])}
+ const m=Math.max(3,...out.map(o=>o[1]));
+ return `<svg viewBox="0 0 320 130" width="100%" role="img" aria-label="Problems solved in the last 7 days">${out.map((o,i)=>{
+  const h=o[1]/m*85;return `<rect x="${i*45+8}" y="${100-h}" width="30" height="${h}" rx="3" fill="var(--hi)" stroke="var(--ink)" stroke-width="1.5"/><text x="${i*45+23}" y="116" text-anchor="middle">${o[0]}</text><text x="${i*45+23}" y="${94-h}" text-anchor="middle">${o[1]||''}</text>`}).join('')}</svg>`;
+}
+
+function dash(){
+ const s=solved(),m=mocks(),done=m.filter(x=>x.done),up=m.filter(x=>!x.done&&x.when>=new Date().toISOString().slice(0,16)).sort((a,b)=>a.when.localeCompare(b.when));
+ const el=companies().filter(c=>!elig(c).length);
+ const avg=done.filter(x=>x.score).length?(done.reduce((a,x)=>a+(+x.score||0),0)/done.filter(x=>x.score).length).toFixed(1):'–';
+ const hard=s.filter(x=>x.diff==='Hard').length;
+ const ready=Math.min(100,Math.round(Math.min(s.length,150)/150*50+Math.min(done.length,5)/5*30+(avg==='–'?0:avg/10*20)));
+ $('#v').innerHTML=`<div class="panel"><h2>Hi ${esc(user.name.split(' ')[0])}, here’s where you stand</h2>
+ <div class="grid"><div class="stat"><b>${s.length}</b><span>problems solved</span></div><div class="stat"><b>${streak()}</b><span>day streak</span></div>
+ <div class="stat"><b>${el.length}/${companies().length}</b><span>companies you’re eligible for</span></div><div class="stat"><b>${avg}</b><span>average mock score /10</span></div></div></div>
+ <div class="panel"><h3>Readiness: ${ready}%</h3><p class="mut">Based on 150 problems, 5 completed mocks and your mock scores.</p><div class="bar"><i style="width:${ready}%"></i></div></div>
+ <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(280px,1fr))"><div class="panel"><h3>Last 7 days</h3>${weekChart()}</div>
+ <div class="panel"><h3>Next mock interviews</h3>${up.slice(0,3).map(x=>`<div class="row"><span>${esc(x.type)}${x.company?' · '+esc(x.company):''}</span><span class="mut">${new Date(x.when).toLocaleString('en',{dateStyle:'medium',timeStyle:'short'})}</span></div>`).join('')||'<p class="mut">Nothing scheduled. Book one in the Mock interviews tab.</p>'}
+ ${hard<5&&s.length?`<p class="mut warn">Only ${hard} hard problems solved. Lumen Cloud-style roles expect more.</p>`:''}</div></div>`;
+}
+
+function code(){
+ const s=solved(),by={};TOPICS.forEach(t=>by[t]=s.filter(x=>x.topic===t).length);const mx=Math.max(5,...Object.values(by));
+ $('#v').innerHTML=`<div class="panel"><h2>Log a solved problem</h2><form id="f" class="cols">
+ <label>Problem<input id="t" required placeholder="Two Sum"></label>
+ <label>Topic<select id="tp">${TOPICS.map(x=>`<option>${x}</option>`).join('')}</select></label>
+ <label>Difficulty<select id="d"><option>Easy</option><option>Medium</option><option>Hard</option></select></label>
+ <label>Date<input id="dt" type="date" value="${today()}" max="${today()}"></label></form>
+ <button class="btn" id="add">Log problem</button></div>
+ <div class="panel"><h3>Progress by topic</h3>${TOPICS.map(t=>`<div class="row"><span style="width:90px">${t}</span><div class="bar" style="flex:1"><i style="width:${by[t]/mx*100}%"></i></div><b>${by[t]}</b></div>`).join('')}</div>
+ <div class="panel"><h3>Recent</h3>${s.slice().reverse().slice(0,12).map(x=>`<div class="row"><span>${esc(x.title)} <span class="mut">${x.topic}</span></span><span><span class="tag ${x.diff==='Easy'?'ok':x.diff==='Hard'?'bad':'warn'}">${x.diff}</span> <span class="mut">${x.date}</span> <button class="btn ghost sm" data-del="${x.id}" aria-label="Remove ${esc(x.title)}">Remove</button></span></div>`).join('')||'<p class="mut">No problems logged yet. Add your first one above.</p>'}</div>`;
+ $('#add').onclick=()=>{if(!$('#f').reportValidity())return;const a=solved();a.push({id:Date.now()+'',title:$('#t').value.trim(),topic:$('#tp').value,diff:$('#d').value,date:$('#dt').value});save('solved',a);code()};
+ document.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{save('solved',solved().filter(x=>x.id!==b.dataset.del));code()});
+}
+
+function co(){
+ const list=companies().sort((a,b)=>a.date.localeCompare(b.date));
+ $('#v').innerHTML=`<div class="panel"><h2>Company eligibility</h2><p class="mut">Checked against your profile: ${esc(user.branch)}, CGPA ${user.cgpa}, ${user.backlogs} active backlogs.</p>
+ ${list.map(c=>{const w=elig(c);return `<div class="row"><div><h3>${esc(c.name)} <span class="mut">· ${esc(c.role)}</span></h3>
+ <div class="mut">${c.pkg} LPA · min CGPA ${c.cgpa} · max ${c.backlogs} backlogs · ${c.branches.join(', ')} · drive ${c.date}</div>
+ ${w.length?`<div class="bad" style="font-size:.88rem">${w.join('; ')}</div>`:''}</div>
+ <span class="tag ${w.length?'bad':'ok'}">${w.length?'Not eligible':'Eligible'}</span></div>`}).join('')}</div>
+ <div class="panel"><h3>Add a company</h3><form id="cf" class="cols" style="margin-top:10px">
+ <label>Company<input id="cn" required></label><label>Role<input id="cr" required></label>
+ <label>Package (LPA)<input id="cp" type="number" min="0" step="0.1" required></label>
+ <label>Min CGPA<input id="cg" type="number" min="0" max="10" step="0.1" required></label>
+ <label>Max backlogs<input id="cb" type="number" min="0" value="0" required></label>
+ <label>Drive date<input id="cd" type="date" required></label></form>
+ <label>Eligible branches (comma separated)<input id="cbr" value="CSE, IT"></label>
+ <button class="btn" id="ac">Add company</button></div>`;
+ $('#ac').onclick=()=>{if(!$('#cf').reportValidity())return;const a=data('customCo',[]);
+  a.push({id:'u'+Date.now(),name:$('#cn').value.trim(),role:$('#cr').value.trim(),pkg:+$('#cp').value,cgpa:+$('#cg').value,backlogs:+$('#cb').value,date:$('#cd').value,branches:$('#cbr').value.split(',').map(x=>x.trim().toUpperCase()).filter(Boolean)});
+  save('customCo',a);co()};
+}
+
+function mock(){
+ const m=mocks().sort((a,b)=>a.when.localeCompare(b.when));
+ $('#v').innerHTML=`<div class="panel"><h2>Schedule a mock interview</h2><form id="mf" class="cols">
+ <label>Type<select id="mt"><option>Coding round</option><option>Technical interview</option><option>HR interview</option><option>System design</option></select></label>
+ <label>Target company (optional)<input id="mc"></label>
+ <label>Interviewer or peer<input id="mi" required></label>
+ <label>Date and time<input id="mw" type="datetime-local" required></label></form>
+ <button class="btn" id="ms">Schedule mock</button></div>
+ <div class="panel"><h3>Your mocks</h3>${m.map(x=>`<div class="row"><div><b>${esc(x.type)}</b>${x.company?' · '+esc(x.company):''}<div class="mut">with ${esc(x.who)} · ${new Date(x.when).toLocaleString('en',{dateStyle:'medium',timeStyle:'short'})}</div></div>
+ <span>${x.done?`<span class="tag ok">Done · ${x.score}/10</span>`:`<button class="btn sm" data-fin="${x.id}">Mark done</button>`} <button class="btn ghost sm" data-del="${x.id}" aria-label="Cancel mock">Remove</button></span></div>`).join('')||'<p class="mut">No mocks yet. Schedule one above.</p>'}</div>`;
+ $('#ms').onclick=()=>{if(!$('#mf').reportValidity())return;const a=mocks();a.push({id:Date.now()+'',type:$('#mt').value,company:$('#mc').value.trim(),who:$('#mi').value.trim(),when:$('#mw').value,done:false});save('mocks',a);mock()};
+ document.querySelectorAll('[data-fin]').forEach(b=>b.onclick=()=>{
+  b.parentElement.innerHTML=`<input type="number" min="1" max="10" placeholder="Score /10" style="width:110px" id="sc"> <button class="btn sm" id="sv">Save score</button>`;
+  $('#sv').onclick=()=>{const v=+$('#sc').value;if(!(v>=1&&v<=10)){$('#sc').focus();return}
+   save('mocks',mocks().map(x=>x.id===b.dataset.fin?{...x,done:true,score:v}:x));mock()}});
+ document.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{save('mocks',mocks().filter(x=>x.id!==b.dataset.del));mock()});
+}
+
+function me(){
+ $('#v').innerHTML=`<div class="panel"><h2>Your profile</h2><p class="mut">Eligibility results update when you change these.</p><form id="pf" class="cols">
+ <label>Branch<select id="b">${['CSE','IT','ECE','EEE','MECH'].map(x=>`<option ${x===user.branch?'selected':''}>${x}</option>`).join('')}</select></label>
+ <label>CGPA<input id="g" type="number" step="0.01" min="0" max="10" value="${user.cgpa}"></label>
+ <label>Active backlogs<input id="k" type="number" min="0" value="${user.backlogs}"></label></form>
+ <button class="btn" id="sp">Save profile</button> <span class="ok" id="ok"></span>
+ <p class="mut" style="margin-top:16px">This demo stores accounts and progress in this browser only, so it is not a secure or shared system.</p></div>`;
+ $('#sp').onclick=()=>{const U=users();Object.assign(U[user.email],{branch:$('#b').value,cgpa:+$('#g').value,backlogs:+$('#k').value});store.set('pr_users',U);Object.assign(user,U[user.email]);$('#ok').textContent='Profile saved.'};
+}
+
+(function init(){
+ const e=store.get('pr_session',null),U=users();
+ if(e&&U[e]){user={email:e,...U[e]};render()}else authView('signup');
+})();
+</script>
+</body>
+</html>

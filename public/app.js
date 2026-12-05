@@ -1,0 +1,136 @@
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const BR=['CSE','IT','ECE','EEE','MECH'],TOPICS=['Arrays','Strings','Trees','Graphs','DP','Recursion','SQL','Other'];
+let user=null,tab='dash',openCo=null;
+async function api(m,u,b){
+ const r=await fetch('/api'+u,{method:m,headers:b?{'content-type':'application/json'}:{},body:b?JSON.stringify(b):undefined});
+ const j=await r.json().catch(()=>({}));
+ if(!r.ok)throw Object.assign(new Error(j.error||'Request failed. Try again.'),{status:r.status});return j}
+const say=(m,bad)=>{const e=$('#msg');if(e){e.textContent=m;e.className=bad?'bad':'ok'}};
+const fail=e=>{if(e.status===401){user=null;authView()}else say(e.message,true)};
+const act=(fn)=>async(...a)=>{try{await fn(...a)}catch(e){fail(e)}};
+const day=s=>String(s).slice(0,10);
+const fmt=s=>new Date(s).toLocaleString('en',{dateStyle:'medium',timeStyle:'short'});
+
+function authView(mode='login'){
+ const su=mode==='signup';
+ $('#app').innerHTML=`<div class="auth panel"><h1><span class="logo"><i>Place</i>Ready</span></h1>
+ <p class="mut">Track practice, see what each company asks, and schedule mock interviews.</p>
+ <form id="af">${su?'<label>Full name<input id="n" required></label>':''}
+ <label>Email<input id="e" type="email" required autocomplete="email"></label>
+ <label>Password (8+ characters)<input id="p" type="password" minlength="8" required autocomplete="${su?'new-password':'current-password'}"></label>
+ ${su?`<div class="cols"><label>Branch<select id="b">${BR.map(x=>`<option>${x}</option>`).join('')}</select></label>
+ <label>CGPA<input id="g" type="number" step="0.01" min="0" max="10" value="7.5" required></label>
+ <label>Active backlogs<input id="k" type="number" min="0" value="0" required></label></div>`:''}
+ <div class="err" id="er" role="alert"></div>
+ <button class="btn" id="go">${su?'Create account':'Log in'}</button>
+ <button class="btn ghost" type="button" id="sw">${su?'I already have an account':'Create an account'}</button></form></div>`;
+ $('#sw').onclick=()=>authView(su?'login':'signup');
+ $('#af').addEventListener('submit',e=>{e.preventDefault();$('#go').click()});
+ $('#go').onclick=async()=>{if(!$('#af').reportValidity())return;
+  const body={email:$('#e').value,password:$('#p').value};
+  if(su)Object.assign(body,{name:$('#n').value,branch:$('#b').value,cgpa:+$('#g').value,backlogs:+$('#k').value});
+  try{user=await api('POST','/auth/'+mode,body);tab='dash';render()}catch(e){$('#er').textContent=e.message}}}
+
+const views={dash,code,co,mock,batch,me};
+function render(){
+ const tabs=[['dash','Dashboard'],['code','Coding'],['co','Companies'],['mock','Mock interviews'],...(user.role==='admin'?[['batch','Batch']]:[]),['me','Profile']];
+ $('#app').innerHTML=`<header class="top"><span class="logo"><i>Place</i>Ready</span><span><span class="mut">${esc(user.name)}</span> <button class="btn ghost sm" id="lo">Log out</button></span></header>
+ <nav role="tablist">${tabs.map(([k,l])=>`<button role="tab" aria-selected="${tab===k}" data-t="${k}">${l}</button>`).join('')}</nav><div id="msg" role="status"></div><main id="v"></main>`;
+ document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{tab=b.dataset.t;render()});
+ $('#lo').onclick=act(async()=>{await api('POST','/auth/logout',{});user=null;authView()});
+ views[tab]().catch(fail)}
+
+function streak(pr){const s=new Set(pr.map(p=>day(p.solved_on)));let n=0,d=new Date();
+ const k=()=>d.toISOString().slice(0,10);if(!s.has(k()))d.setDate(d.getDate()-1);
+ while(s.has(k())){n++;d.setDate(d.getDate()-1)}return n}
+function weekChart(w){const m=Math.max(3,...w.map(x=>x.n));
+ return `<svg viewBox="0 0 320 130" width="100%" role="img" aria-label="Problems solved in the last 7 days">${w.map((x,i)=>{const h=x.n/m*85;
+ return `<rect x="${i*45+8}" y="${100-h}" width="30" height="${h}" rx="3" fill="var(--hi)" stroke="var(--ink)" stroke-width="1.5"/><text x="${i*45+23}" y="116" text-anchor="middle">${new Date(day(x.day)+'T12:00').toLocaleDateString('en',{weekday:'short'})}</text><text x="${i*45+23}" y="${94-h}" text-anchor="middle">${x.n||''}</text>`}).join('')}</svg>`}
+const pct=p=>p==null?'<span class="mut">No questions added yet</span>':`<div class="bar" style="flex:1;min-width:90px"><i style="width:${p}%"></i></div><b>${p}%</b>`;
+
+async function dash(){
+ const[a,rd,pr,mk]=await Promise.all([api('GET','/analytics/me'),api('GET','/readiness'),api('GET','/problems'),api('GET','/mocks')]);
+ const up=mk.filter(m=>!m.done&&new Date(m.scheduled_at)>new Date()).slice(0,3);
+ $('#v').innerHTML=`<div class="panel"><h2>Hi ${esc(user.name.split(' ')[0])}, here’s where you stand</h2>
+ <div class="grid"><div class="stat"><b>${a.total}</b><span>problems solved</span></div><div class="stat"><b>${streak(pr)}</b><span>day streak</span></div>
+ <div class="stat"><b>${a.hard}</b><span>hard problems</span></div><div class="stat"><b>${a.mocks.avg_score??'–'}</b><span>average mock score /10</span></div></div></div>
+ <div class="panel"><h3>Readiness by company</h3><p class="mut">Share of each company’s asked problems you have solved, weighted by how often they’re asked.</p>
+ ${rd.map(c=>`<div class="row"><span style="min-width:140px"><b>${esc(c.name)}</b><br><span class="mut">${c.solved}/${c.asked} solved · drive ${day(c.drive_date)}</span></span>${pct(c.coverage_pct)}</div>`).join('')||'<p class="mut">No companies yet.</p>'}</div>
+ <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(280px,1fr))"><div class="panel"><h3>Last 7 days</h3>${weekChart(a.week)}</div>
+ <div class="panel"><h3>Next mock interviews</h3>${up.map(x=>`<div class="row"><span>${esc(x.type)}${x.company?' · '+esc(x.company):''}</span><span class="mut">${fmt(x.scheduled_at)}</span></div>`).join('')||'<p class="mut">Nothing scheduled. Book one in the Mock interviews tab.</p>'}</div></div>`}
+
+async function code(){
+ const[pr,a]=await Promise.all([api('GET','/problems'),api('GET','/analytics/me')]);
+ const mx=Math.max(5,...a.topics.map(t=>t.n));
+ $('#v').innerHTML=`<div class="panel"><h2>LeetCode sync</h2><p class="mut">Imports your recent accepted problems (up to 20 per sync) and re-checks hourly. Your LeetCode profile must be public.</p>
+ <div class="row" style="border:0"><input id="lu" placeholder="LeetCode username" style="max-width:240px" value="${esc(user.leetcode_username||'')}"><button class="btn" id="sync">Save and sync</button></div></div>
+ <div class="panel"><h3>Log a problem manually</h3><form id="f" class="cols" style="margin-top:10px"><label>Problem<input id="t" required></label>
+ <label>Topic<select id="tp">${TOPICS.map(x=>`<option>${x}</option>`).join('')}</select></label>
+ <label>Difficulty<select id="d"><option>Easy</option><option>Medium</option><option>Hard</option></select></label>
+ <label>Date<input id="dt" type="date" value="${new Date().toISOString().slice(0,10)}"></label></form><button class="btn" id="add">Log problem</button></div>
+ <div class="panel"><h3>Progress by topic</h3>${a.topics.map(t=>`<div class="row"><span style="width:90px">${esc(t.topic)}</span><div class="bar" style="flex:1"><i style="width:${t.n/mx*100}%"></i></div><b>${t.n}</b></div>`).join('')||'<p class="mut">Nothing yet. Sync LeetCode or log your first problem.</p>'}</div>
+ <div class="panel"><h3>Recent</h3>${pr.slice(0,15).map(x=>`<div class="row"><span>${esc(x.title)} <span class="mut">${esc(x.topic)}</span></span><span><span class="tag ${x.difficulty==='Easy'?'ok':x.difficulty==='Hard'?'bad':'warn'}">${x.difficulty}</span> <span class="mut">${day(x.solved_on)}</span> <button class="btn ghost sm" data-del="${x.id}" aria-label="Remove ${esc(x.title)}">Remove</button></span></div>`).join('')||'<p class="mut">No problems logged yet.</p>'}</div>`;
+ $('#sync').onclick=act(async()=>{say('Syncing…');await api('PATCH','/me/leetcode',{username:$('#lu').value});
+  const r=await api('POST','/leetcode/sync',{});user.leetcode_username=$('#lu').value.trim();await code();say(`Synced. ${r.added} new problem${r.added===1?'':'s'} added.`)});
+ $('#add').onclick=act(async()=>{if(!$('#f').reportValidity())return;await api('POST','/problems',{title:$('#t').value,topic:$('#tp').value,difficulty:$('#d').value,solved_on:$('#dt').value});code()});
+ document.querySelectorAll('[data-del]').forEach(b=>b.onclick=act(async()=>{await api('DELETE','/problems/'+b.dataset.del);code()}))}
+
+async function co(){
+ const adm=user.role==='admin';
+ const[cs,det]=await Promise.all([api('GET','/companies'),openCo?api('GET',`/companies/${openCo}/readiness`):null]);
+ $('#v').innerHTML=`<div class="panel"><h2>Companies</h2><p class="mut">Eligibility is checked against your profile: ${esc(user.branch)}, CGPA ${user.cgpa}, ${user.backlogs} active backlogs.</p>
+ ${cs.map(c=>`<div class="row" style="align-items:flex-start"><div style="flex:1;min-width:220px"><h3>${esc(c.name)} <span class="mut">· ${esc(c.role)}</span></h3>
+ <div class="mut">${c.package_lpa} LPA · min CGPA ${c.min_cgpa} · max ${c.max_backlogs} backlogs · ${c.branches.map(esc).join(', ')} · drive ${day(c.drive_date)}</div>
+ ${c.reasons.map(r=>`<div class="bad" style="font-size:.88rem">${esc(r)}</div>`).join('')}
+ <button class="btn ghost sm" data-open="${c.id}" style="margin-top:6px">${openCo==c.id?'Hide prep plan':'Prep plan'}</button>
+ ${adm?` <button class="btn ghost sm" data-rm="${c.id}">Remove company</button>`:''}
+ ${openCo==c.id&&det?plan(c,det,adm):''}</div><span class="tag ${c.eligible?'ok':'bad'}">${c.eligible?'Eligible':'Not eligible'}</span></div>`).join('')||'<p class="mut">No companies yet.</p>'}</div>
+ ${adm?`<div class="panel"><h3>Add a company</h3><form id="cf" class="cols" style="margin-top:10px"><label>Company<input id="cn" required></label><label>Role<input id="cr" required></label>
+ <label>Package (LPA)<input id="cp" type="number" min="0" step="0.1" required></label><label>Min CGPA<input id="cg" type="number" min="0" max="10" step="0.1" required></label>
+ <label>Max backlogs<input id="cb" type="number" min="0" value="0" required></label><label>Drive date<input id="cd" type="date" required></label></form>
+ <label>Eligible branches (comma separated)<input id="cbr" value="CSE, IT"></label><button class="btn" id="ac">Add company</button></div>`:''}`;
+ document.querySelectorAll('[data-open]').forEach(b=>b.onclick=act(async()=>{openCo=openCo==b.dataset.open?null:b.dataset.open;await co()}));
+ document.querySelectorAll('[data-rm]').forEach(b=>b.onclick=act(async()=>{if(!confirm('Remove this company and its questions?'))return;await api('DELETE','/companies/'+b.dataset.rm);openCo=null;co()}));
+ document.querySelectorAll('[data-rq]').forEach(b=>b.onclick=act(async()=>{await api('DELETE',`/companies/${openCo}/problems/${b.dataset.rq}`);co()}));
+ const aq=$('#aq');if(aq)aq.onclick=act(async()=>{
+  const items=$('#qt').value.split('\n').map(l=>l.trim()).filter(Boolean).map(l=>{const[slug,topic,difficulty,frequency,...t]=l.split(',').map(x=>x.trim());return{slug,topic,difficulty,frequency:+frequency||1,title:t.join(', ')}});
+  if(!items.length)return say('Add at least one line.',true);await api('POST',`/companies/${openCo}/problems`,items);co();say('Questions saved.')});
+ const ac=$('#ac');if(ac)ac.onclick=act(async()=>{if(!$('#cf').reportValidity())return;
+  await api('POST','/companies',{name:$('#cn').value,role:$('#cr').value,package_lpa:+$('#cp').value,min_cgpa:+$('#cg').value,max_backlogs:+$('#cb').value,drive_date:$('#cd').value,branches:$('#cbr').value.split(',').map(x=>x.trim().toUpperCase()).filter(Boolean)});co()})}
+function plan(c,d,adm){
+ const t=Object.entries(d.topics);
+ return `<div style="margin-top:10px;border-left:5px solid var(--hi);padding-left:12px"><h3>Your coverage: ${d.coverage_pct==null?'no questions recorded yet':d.coverage_pct+'%'}</h3>
+ <p class="mut">${d.solved} of ${d.asked} asked problems solved.</p>
+ ${t.map(([k,v])=>`<div class="row"><span>${esc(k)}</span><span class="${v.solved===v.asked?'ok':'warn'}">${v.solved}/${v.asked} solved</span></div>`).join('')}
+ ${d.next_up.length?`<h3 style="margin-top:10px">Solve next</h3>${d.next_up.map(p=>`<div class="row"><a href="https://leetcode.com/problems/${esc(p.slug)}/" target="_blank" rel="noopener">${esc(p.title)}</a><span class="mut">${esc(p.topic)} · ${p.difficulty} · asked ${p.frequency}×</span></div>`).join('')}`:d.asked?'<p class="ok">You’ve solved every recorded question for this company.</p>':''}
+ ${adm?`<h3 style="margin-top:10px">Manage questions</h3>${d.problems.map(p=>`<div class="row"><span>${esc(p.title)} <span class="mut">${esc(p.slug)}</span></span><button class="btn ghost sm" data-rq="${esc(p.slug)}" aria-label="Remove ${esc(p.title)}">Remove</button></div>`).join('')}
+ <label style="margin-top:10px">Add questions, one per line: slug, topic, difficulty, times asked, title<textarea id="qt" placeholder="two-sum, Arrays, Easy, 3, Two Sum"></textarea></label><button class="btn" id="aq">Save questions</button>`:''}</div>`}
+
+async function mock(){
+ const m=await api('GET','/mocks');
+ $('#v').innerHTML=`<div class="panel"><h2>Schedule a mock interview</h2><form id="mf" class="cols"><label>Type<select id="mt"><option>Coding round</option><option>Technical interview</option><option>HR interview</option><option>System design</option></select></label>
+ <label>Target company (optional)<input id="mc"></label><label>Interviewer or peer<input id="mi" required></label><label>Date and time<input id="mw" type="datetime-local" required></label></form>
+ <button class="btn" id="ms">Schedule mock</button></div>
+ <div class="panel"><h3>Your mocks</h3>${m.map(x=>`<div class="row"><div><b>${esc(x.type)}</b>${x.company?' · '+esc(x.company):''}<div class="mut">with ${esc(x.interviewer)} · ${fmt(x.scheduled_at)}</div></div>
+ <span>${x.done?`<span class="tag ok">Done · ${x.score}/10</span>`:`<span id="s${x.id}"><button class="btn sm" data-fin="${x.id}">Mark done</button></span>`} <button class="btn ghost sm" data-del="${x.id}" aria-label="Remove mock">Remove</button></span></div>`).join('')||'<p class="mut">No mocks yet. Schedule one above.</p>'}</div>`;
+ $('#ms').onclick=act(async()=>{if(!$('#mf').reportValidity())return;await api('POST','/mocks',{type:$('#mt').value,company:$('#mc').value,interviewer:$('#mi').value,scheduled_at:new Date($('#mw').value).toISOString()});mock()});
+ document.querySelectorAll('[data-fin]').forEach(b=>b.onclick=()=>{const id=b.dataset.fin;
+  $('#s'+id).innerHTML=`<input type="number" min="1" max="10" placeholder="Score /10" style="width:110px" id="sc"> <button class="btn sm" id="sv">Save score</button>`;
+  $('#sv').onclick=act(async()=>{await api('PATCH',`/mocks/${id}/complete`,{score:+$('#sc').value});mock()})});
+ document.querySelectorAll('[data-del]').forEach(b=>b.onclick=act(async()=>{await api('DELETE','/mocks/'+b.dataset.del);mock()}))}
+
+async function batch(){
+ const d=await api('GET','/analytics/batch'),mx=Math.max(1,...d.perCompany.map(c=>c.eligible));
+ $('#v').innerHTML=`<div class="panel"><h2>Batch overview</h2><div class="grid"><div class="stat"><b>${d.students}</b><span>students</span></div><div class="stat"><b>${d.avg_cgpa??'–'}</b><span>average CGPA</span></div></div></div>
+ <div class="panel"><h3>Eligible students per company</h3>${d.perCompany.map(c=>`<div class="row"><span style="width:140px">${esc(c.name)}</span><div class="bar" style="flex:1"><i style="width:${c.eligible/mx*100}%"></i></div><b>${c.eligible}</b></div>`).join('')}</div>
+ <div class="panel"><h3>Top problem solvers</h3>${d.leaders.map(l=>`<div class="row"><span>${esc(l.name)}</span><b>${l.solved}</b></div>`).join('')||'<p class="mut">No students yet.</p>'}</div>`}
+
+async function me(){
+ $('#v').innerHTML=`<div class="panel"><h2>Your profile</h2><p class="mut">Eligibility results update when you change these.</p><form id="pf" class="cols">
+ <label>Branch<select id="b">${BR.map(x=>`<option ${x===user.branch?'selected':''}>${x}</option>`).join('')}</select></label>
+ <label>CGPA<input id="g" type="number" step="0.01" min="0" max="10" value="${user.cgpa}"></label>
+ <label>Active backlogs<input id="k" type="number" min="0" value="${user.backlogs}"></label></form><button class="btn" id="sp">Save profile</button></div>`;
+ $('#sp').onclick=act(async()=>{const u=await api('PATCH','/me',{branch:$('#b').value,cgpa:+$('#g').value,backlogs:+$('#k').value});Object.assign(user,u);say('Profile saved.')})}
+
+(async()=>{try{user=await api('GET','/me');render()}catch{authView()}})();
