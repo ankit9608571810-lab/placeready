@@ -119,12 +119,45 @@ async function mock(){
   $('#s'+id).innerHTML=`<input type="number" min="1" max="10" placeholder="Score /10" style="width:110px" id="sc"> <button class="btn sm" id="sv">Save score</button>`;
   $('#sv').onclick=act(async()=>{await api('PATCH',`/mocks/${id}/complete`,{score:+$('#sc').value});mock()})});
  document.querySelectorAll('[data-del]').forEach(b=>b.onclick=act(async()=>{await api('DELETE','/mocks/'+b.dataset.del);mock()}))}
+async function batch() {
+  const d = await api('GET', '/analytics/batch'), mx = Math.max(1, ...d.perCompany.map(c => c.eligible));
+  $('#v').innerHTML = `
+    <div class="panel">
+      <h2>Batch overview</h2>
+      <div class="grid">
+        <div class="stat"><b>${d.students}</b><span>students</span></div>
+        <div class="stat"><b>${d.avg_cgpa ?? '-'}</b><span>average CGPA</span></div>
+      </div>
+    </div>
+    <div class="panel">
+      <h3>Eligible students per company</h3>
+      ${d.perCompany.map(c => `<div class="row"><span style="width:140px">${esc(c.name)}</span><div class="bar" style="flex:1"><i style="width:${c.eligible / mx * 100}%"></i></div><b>${c.eligible}</b></div>`).join('')}
+    </div>
+    <div class="panel">
+      <h3>Top problem solvers</h3>
+      ${d.leaders.map(l => `<div class="row"><span>${esc(l.name)}</span><b>${l.solved}</b></div>`).join('') || '<p class="mut">No students yet.</p>'}
+    </div>
+    <div class="panel">
+      <h3>Questions solved by students</h3>
+      <input id="qs" placeholder="Search question, topic, or student..." style="margin-bottom:10px">
+      <div id="ql">
+        ${(d.solvedQuestions || []).map(q => `
+          <div class="row" data-s="${esc((q.title + ' ' + q.topic + ' ' + q.difficulty + ' ' + (q.students || []).join(' ')).toLowerCase())}">
+            <div>
+              <b>${esc(q.title)}</b> <span class="mut">(${esc(q.topic)} · ${esc(q.difficulty)})</span>
+              <div class="mut" style="font-size:12px">Solved by: ${(q.students || []).map(esc).join(', ')}</div>
+            </div>
+            <b>${q.solved_count}</b>
+          </div>
+        `).join('') || '<p class="mut">No solved questions yet.</p>'}
+      </div>
+    </div>`;
+  if ($('#qs')) $('#qs').oninput = e => {
+    const v = e.target.value.toLowerCase();
+    document.querySelectorAll('#ql .row').forEach(r => r.style.display = r.dataset.s.includes(v) ? '' : 'none');
+  };
+}
 
-async function batch(){
- const d=await api('GET','/analytics/batch'),mx=Math.max(1,...d.perCompany.map(c=>c.eligible));
- $('#v').innerHTML=`<div class="panel"><h2>Batch overview</h2><div class="grid"><div class="stat"><b>${d.students}</b><span>students</span></div><div class="stat"><b>${d.avg_cgpa??'–'}</b><span>average CGPA</span></div></div></div>
- <div class="panel"><h3>Eligible students per company</h3>${d.perCompany.map(c=>`<div class="row"><span style="width:140px">${esc(c.name)}</span><div class="bar" style="flex:1"><i style="width:${c.eligible/mx*100}%"></i></div><b>${c.eligible}</b></div>`).join('')}</div>
- <div class="panel"><h3>Top problem solvers</h3>${d.leaders.map(l=>`<div class="row"><span>${esc(l.name)}</span><b>${l.solved}</b></div>`).join('')||'<p class="mut">No students yet.</p>'}</div>`}
 
 async function me(){if(user.role==='admin'){$('#v').innerHTML=`<div class="panel"><h2>Admin profile</h2><p class="mut">Signed in as <b>${esc(user.name)}</b> (${esc(user.email)}) · Role: <b>Admin</b></p></div>`;return;}
  $('#v').innerHTML=`<div class="panel"><h2>Your profile</h2><p class="mut">Eligibility results update when you change these.</p><form id="pf" class="cols">
