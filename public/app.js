@@ -126,7 +126,7 @@ async function batch(){
  <div class="panel"><h3>Eligible students per company</h3>${d.perCompany.map(c=>`<div class="row"><span style="width:140px">${esc(c.name)}</span><div class="bar" style="flex:1"><i style="width:${c.eligible/mx*100}%"></i></div><b>${c.eligible}</b></div>`).join('')}</div>
  <div class="panel"><h3>Top problem solvers</h3>${d.leaders.map(l=>`<div class="row"><span>${esc(l.name)}</span><b>${l.solved}</b></div>`).join('')||'<p class="mut">No students yet.</p>'}</div>`}
 
-async function me(){
+async function me(){if(user.role==='admin'){$('#v').innerHTML=`<div class="panel"><h2>Admin profile</h2><p class="mut">Signed in as <b>${esc(user.name)}</b> (${esc(user.email)}) · Role: <b>Admin</b></p></div>`;return;}
  $('#v').innerHTML=`<div class="panel"><h2>Your profile</h2><p class="mut">Eligibility results update when you change these.</p><form id="pf" class="cols">
  <label>Branch<select id="b">${BR.map(x=>`<option ${x===user.branch?'selected':''}>${x}</option>`).join('')}</select></label>
  <label>CGPA<input id="g" type="number" step="0.01" min="0" max="10" value="${user.cgpa}"></label>
