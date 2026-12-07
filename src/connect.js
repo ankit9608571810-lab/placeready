@@ -1,7 +1,15 @@
-import express from 'express';import {q} from './db.js';import {wrap,bad,admin} from './util.js';import {syncUser} from './leetcode.js';
+import express from 'express';import {q} from './db.js';import {wrap,bad,admin,TOPICS} from './util.js';import {syncUser} from './leetcode.js';
 export const R=express.Router();
-R.patch('/me/leetcode',wrap(async(req,res)=>{const u=(req.body.username||'').trim();
- if(!/^[A-Za-z0-9_-]{1,40}$/.test(u))return bad(res,'Enter your LeetCode username (letters, numbers, - and _).');
+R.patch('/me/leetcode',wrap(async(req,res)=>{const username = req.body.username;
+
+if (
+    typeof username !== 'string' ||
+    !/^[A-Za-z0-9_-]{1,40}$/.test(username.trim())
+) {
+    return bad(res,'Enter a valid LeetCode username.');
+}
+
+const u = username.trim();
  await q('UPDATE users SET leetcode_username=$1 WHERE id=$2',[u,req.user.id]);res.json({leetcode_username:u})}));
 R.post('/leetcode/sync',wrap(async(req,res)=>{
  const[u]=await q('SELECT leetcode_username FROM users WHERE id=$1',[req.user.id]);
@@ -11,10 +19,64 @@ R.post('/leetcode/sync',wrap(async(req,res)=>{
 // What a company asks (admin-managed)
 R.get('/companies/:id/problems',wrap(async(req,res)=>res.json(await q('SELECT * FROM company_problems WHERE company_id=$1 ORDER BY frequency DESC,title',[req.params.id]))));
 R.post('/companies/:id/problems',admin,wrap(async(req,res)=>{
- const items=Array.isArray(req.body)?req.body:[req.body];
- for(const p of items)if(!/^[a-z0-9-]+$/.test(p.slug||'')||!p.title||!p.topic||!['Easy','Medium','Hard'].includes(p.difficulty))return bad(res,'Each problem needs a LeetCode slug, title, topic and difficulty.');
- for(const p of items)await q('INSERT INTO company_problems(company_id,slug,title,topic,difficulty,frequency) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(company_id,slug) DO UPDATE SET frequency=EXCLUDED.frequency',[req.params.id,p.slug,p.title,p.topic,p.difficulty,Math.max(1,+p.frequency||1)]);
- res.status(201).json({saved:items.length})}));
+    if (!/^[1-9]\d*$/.test(req.params.id)) {
+        return bad(res,'Invalid company ID.');
+    }
+
+    const items = Array.isArray(req.body) ? req.body : [req.body];
+
+    if (items.length === 0 || items.length > 100) {
+        return bad(res,'Submit between 1 and 100 problems.');
+    }
+
+    for (const p of items) {
+        if (
+            !p ||
+            typeof p.slug !== 'string' ||
+            !/^[a-z0-9-]{1,150}$/.test(p.slug) ||
+
+            typeof p.title !== 'string' ||
+            !p.title.trim() ||
+            p.title.trim().length > 200 ||
+
+            typeof p.topic !== 'string' ||
+            !TOPICS.includes(p.topic) ||
+
+            !['Easy','Medium','Hard'].includes(p.difficulty) ||
+
+            (p.frequency !== undefined &&
+             (!Number.isInteger(Number(p.frequency)) ||
+              Number(p.frequency) < 1 ||
+              Number(p.frequency) > 100000))
+        ) {
+            return bad(res,'Invalid company problem details.');
+        }
+    }
+
+    for (const p of items) {
+        await q(
+            `INSERT INTO company_problems
+            (company_id,slug,title,topic,difficulty,frequency)
+            VALUES($1,$2,$3,$4,$5,$6)
+            ON CONFLICT(company_id,slug)
+            DO UPDATE SET
+            title=EXCLUDED.title,
+            topic=EXCLUDED.topic,
+            difficulty=EXCLUDED.difficulty,
+            frequency=EXCLUDED.frequency`,
+            [
+                req.params.id,
+                p.slug,
+                p.title.trim(),
+                p.topic,
+                p.difficulty,
+                p.frequency === undefined ? 1 : Number(p.frequency)
+            ]
+        );
+    }
+
+    res.status(201).json({saved:items.length});
+}));
 R.delete('/companies/:id/problems/:slug',admin,wrap(async(req,res)=>{await q('DELETE FROM company_problems WHERE company_id=$1 AND slug=$2',[req.params.id,req.params.slug]);res.json({ok:true})}));
 // Your readiness for one company: asked problems vs solved
 async function readiness(userId,companyId){

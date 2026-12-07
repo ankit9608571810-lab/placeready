@@ -9,11 +9,35 @@ app.use('/api',(req,res,next)=>req.method!=='GET'&&req.method!=='DELETE'&&!req.i
 const limiter=rateLimit({windowMs:15*60*1000,limit:20,standardHeaders:true});
 const A=express.Router();app.use('/api',A);
 const pub=u=>({id:u.id,name:u.name,email:u.email,role:u.role,branch:u.branch,cgpa:+u.cgpa,backlogs:u.backlogs});
-const profileOk=b=>BRANCHES.includes(b.branch)&&b.cgpa>=0&&b.cgpa<=10&&Number.isInteger(+b.backlogs)&&b.backlogs>=0;
+const profileOk=b=>
+    b &&
+    BRANCHES.includes(b.branch) &&
+    Number.isFinite(Number(b.cgpa)) &&
+    Number(b.cgpa)>=0 &&
+    Number(b.cgpa)<=10 &&
+    Number.isInteger(Number(b.backlogs)) &&
+    Number(b.backlogs)>=0;
 
 A.post('/auth/signup',limiter,wrap(async(req,res)=>{
- const{name,email,password,branch,cgpa,backlogs=0}=req.body;
- if(!name?.trim()||!/^\S+@\S+\.\S+$/.test(email||'')||(password||'').length<8||!profileOk({branch,cgpa,backlogs}))return bad(res,'Check name, email, an 8+ character password, branch, CGPA and backlogs.');
+ const {name,email,password,branch,cgpa,backlogs=0}=req.body;
+
+if (
+    typeof name !== 'string' ||
+    !name.trim() ||
+    name.trim().length > 100 ||
+
+    typeof email !== 'string' ||
+    !/^\S+@\S+\.\S+$/.test(email) ||
+    email.length > 254 ||
+
+    typeof password !== 'string' ||
+    password.length < 8 ||
+    password.length > 128 ||
+
+    !profileOk({branch,cgpa,backlogs})
+) {
+    return bad(res,'Invalid signup details.');
+}
  const e=email.toLowerCase().trim();
  const role=(process.env.ADMIN_EMAILS||'').toLowerCase().split(',').map(s=>s.trim()).includes(e)?'admin':'student';
  try {
@@ -39,16 +63,31 @@ A.post('/auth/signup',limiter,wrap(async(req,res)=>{
 }}));
  
 A.post('/auth/login',limiter,wrap(async(req,res)=>{
- const[u]=await q('SELECT * FROM users WHERE email=$1',[(req.body.email||'').toLowerCase().trim()]);
-const password = req.body.password || '';
+const {email,password} = req.body;
+
+if (
+    typeof email !== 'string' ||
+    !email.trim() ||
+    email.length > 254 ||
+    typeof password !== 'string' ||
+    !password ||
+    password.length > 128
+) {
+    return bad(res,'Invalid email or password.');
+}
+
+const [u] = await q(
+    'SELECT * FROM users WHERE email=$1',
+    [email.toLowerCase().trim()]
+);
 let isValid = false;
 
 if (u) {
     if (u.password_hash.startsWith('$2')) {
-        console.log("BCRYPT LOGIN DETECTED");
+        
         isValid = await bcrypt.compare(password, u.password_hash);
 
-        if (isValid) {console.log("Bcrypt password verified. Upgrading to Argon2id...");
+        if (isValid) {
             const newHash = await argon2.hash(password, {
                 type: argon2.argon2id
             });
@@ -73,29 +112,167 @@ A.post('/auth/logout',(req,res)=>res.clearCookie('token').json({ok:true}));
 
 A.use(auth);
 A.get('/me',wrap(async(req,res)=>{const[u]=await q('SELECT * FROM users WHERE id=$1',[req.user.id]);u?res.json(pub(u)):res.status(401).json({error:'Log in to continue.'})}));
-A.patch('/me',wrap(async(req,res)=>{if(!profileOk(req.body))return bad(res,'Check branch, CGPA and backlogs.');
- const[u]=await q('UPDATE users SET branch=$1,cgpa=$2,backlogs=$3 WHERE id=$4 RETURNING *',[req.body.branch,req.body.cgpa,req.body.backlogs,req.user.id]);res.json(pub(u))}));
+A.patch('/me',wrap(async(req,res)=>{
+    const {branch,cgpa,backlogs}=req.body;
+
+    if (!profileOk({branch,cgpa,backlogs})) {
+        return bad(res,'Check branch, CGPA and backlogs.');
+    }
+
+    const [u] = await q(
+        'UPDATE users SET branch=$1,cgpa=$2,backlogs=$3 WHERE id=$4 RETURNING *',
+        [branch,Number(cgpa),Number(backlogs),req.user.id]
+    );
+
+    res.json(pub(u));
+}));
 
 A.get('/problems',wrap(async(req,res)=>res.json(await q('SELECT id,title,topic,difficulty,solved_on FROM problems WHERE user_id=$1 ORDER BY solved_on DESC,id DESC',[req.user.id]))));
-A.post('/problems',wrap(async(req,res)=>{const{title,topic,difficulty,solved_on}=req.body;
- if(!title?.trim()||!TOPICS.includes(topic)||!['Easy','Medium','Hard'].includes(difficulty))return bad(res,'Add a title, topic and difficulty.');
- const[r]=await q('INSERT INTO problems(user_id,title,topic,difficulty,solved_on) VALUES($1,$2,$3,$4,COALESCE($5,CURRENT_DATE)) RETURNING *',[req.user.id,title.trim(),topic,difficulty,solved_on||null]);res.status(201).json(r)}));
-A.delete('/problems/:id',wrap(async(req,res)=>{await q('DELETE FROM problems WHERE id=$1 AND user_id=$2',[req.params.id,req.user.id]);res.json({ok:true})}));
+A.post('/problems',wrap(async(req,res)=>{
+    const {title,topic,difficulty,solved_on}=req.body;
+
+    if (
+        typeof title !== 'string' ||
+        !title.trim() ||
+        title.trim().length > 200 ||
+        !TOPICS.includes(topic) ||
+        !['Easy','Medium','Hard'].includes(difficulty) ||
+        (solved_on !== undefined &&
+         solved_on !== null &&
+         (typeof solved_on !== 'string' ||
+          !/^\d{4}-\d{2}-\d{2}$/.test(solved_on) ||
+          !Number.isFinite(Date.parse(solved_on)) ||
+          new Date(solved_on).toISOString().slice(0,10) !== solved_on))
+    ) {
+        return bad(res,'Invalid problem details.');
+    }
+
+    const [r] = await q(
+        'INSERT INTO problems(user_id,title,topic,difficulty,solved_on) VALUES($1,$2,$3,$4,COALESCE($5,CURRENT_DATE)) RETURNING *',
+        [req.user.id,title.trim(),topic,difficulty,solved_on || null]
+    );
+
+    res.status(201).json(r);
+}));
+A.delete('/problems/:id',wrap(async(req,res)=>{
+    if (!/^[1-9]\d*$/.test(req.params.id)) {
+        return bad(res,'Invalid problem ID.');
+    }
+
+    const deleted = await q(
+        'DELETE FROM problems WHERE id=$1 AND user_id=$2 RETURNING id',
+        [req.params.id,req.user.id]
+    );
+
+    if (!deleted.length) {
+        return res.status(404).json({error:'Problem not found.'});
+    }
+
+    res.json({ok:true});
+}));
 
 A.get('/companies',wrap(async(req,res)=>{const[u]=await q('SELECT * FROM users WHERE id=$1',[req.user.id]);
  const cs=await q('SELECT * FROM companies ORDER BY drive_date');res.json(cs.map(c=>({...c,...eligibility(c,u)})))}));
-const coOk=b=>b.name?.trim()&&b.role?.trim()&&b.package_lpa>=0&&b.min_cgpa>=0&&b.min_cgpa<=10&&b.max_backlogs>=0&&Array.isArray(b.branches)&&b.branches.length&&b.drive_date;
+const coOk=b=>
+    b &&
+    typeof b.name === 'string' &&
+    b.name.trim().length > 0 &&
+    b.name.trim().length <= 100 &&
+
+    typeof b.role === 'string' &&
+    b.role.trim().length > 0 &&
+    b.role.trim().length <= 100 &&
+
+    Number.isFinite(Number(b.package_lpa)) &&
+    Number(b.package_lpa) >= 0 &&
+
+    Number.isFinite(Number(b.min_cgpa)) &&
+    Number(b.min_cgpa) >= 0 &&
+    Number(b.min_cgpa) <= 10 &&
+
+    Number.isInteger(Number(b.max_backlogs)) &&
+    Number(b.max_backlogs) >= 0 &&
+
+    Array.isArray(b.branches) &&
+    b.branches.length > 0 &&
+    b.branches.every(branch => BRANCHES.includes(branch)) &&
+
+    typeof b.drive_date === 'string' &&
+    /^\d{4}-\d{2}-\d{2}$/.test(b.drive_date) &&
+    Number.isFinite(Date.parse(b.drive_date)) &&
+    new Date(b.drive_date).toISOString().slice(0,10) === b.drive_date;
 A.post('/companies',admin,wrap(async(req,res)=>{const b=req.body;if(!coOk(b))return bad(res,'Fill in every company field.');
  const[r]=await q('INSERT INTO companies(name,role,package_lpa,min_cgpa,max_backlogs,branches,drive_date) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *',[b.name.trim(),b.role.trim(),b.package_lpa,b.min_cgpa,b.max_backlogs,b.branches,b.drive_date]);res.status(201).json(r)}));
 A.delete('/companies/:id',admin,wrap(async(req,res)=>{await q('DELETE FROM companies WHERE id=$1',[req.params.id]);res.json({ok:true})}));
 
 A.get('/mocks',wrap(async(req,res)=>res.json(await q('SELECT * FROM mocks WHERE user_id=$1 ORDER BY scheduled_at',[req.user.id]))));
-A.post('/mocks',wrap(async(req,res)=>{const{type,company,interviewer,scheduled_at}=req.body;
- if(!type||!interviewer?.trim()||isNaN(Date.parse(scheduled_at)))return bad(res,'Add a type, interviewer and date.');
- const[r]=await q('INSERT INTO mocks(user_id,type,company,interviewer,scheduled_at) VALUES($1,$2,$3,$4,$5) RETURNING *',[req.user.id,type,company||null,interviewer.trim(),scheduled_at]);res.status(201).json(r)}));
-A.patch('/mocks/:id/complete',wrap(async(req,res)=>{const s=+req.body.score;if(!(s>=1&&s<=10))return bad(res,'Score must be 1 to 10.');
- const[r]=await q('UPDATE mocks SET done=true,score=$1 WHERE id=$2 AND user_id=$3 RETURNING *',[s,req.params.id,req.user.id]);r?res.json(r):res.status(404).json({error:'Mock not found.'})}));
-A.delete('/mocks/:id',wrap(async(req,res)=>{await q('DELETE FROM mocks WHERE id=$1 AND user_id=$2',[req.params.id,req.user.id]);res.json({ok:true})}));
+A.post('/mocks',wrap(async(req,res)=>{
+    const {type,company,interviewer,scheduled_at}=req.body;
+
+    if (
+        typeof type !== 'string' ||
+        !['Technical','HR','Behavioral'].includes(type) ||
+
+        (company !== undefined &&
+         company !== null &&
+         (typeof company !== 'string' || company.length > 100)) ||
+
+        typeof interviewer !== 'string' ||
+        !interviewer.trim() ||
+        interviewer.trim().length > 100 ||
+
+        typeof scheduled_at !== 'string' ||
+        !Number.isFinite(Date.parse(scheduled_at))
+    ) {
+        return bad(res,'Invalid mock interview details.');
+    }
+
+    const [r] = await q(
+        'INSERT INTO mocks(user_id,type,company,interviewer,scheduled_at) VALUES($1,$2,$3,$4,$5) RETURNING *',
+        [req.user.id,type,company?.trim() || null,interviewer.trim(),scheduled_at]
+    );
+
+    res.status(201).json(r);
+}));
+A.patch('/mocks/:id/complete',wrap(async(req,res)=>{
+    const {score}=req.body;
+
+    if (
+        !/^[1-9]$|^10$/.test(String(score ?? '')) ||
+        !Number.isInteger(Number(score))
+    ) {
+        return bad(res,'Score must be an integer from 1 to 10.');
+    }
+
+    if (!/^[1-9]\d*$/.test(req.params.id)) {
+        return bad(res,'Invalid mock ID.');
+    }
+
+    const [r] = await q(
+        'UPDATE mocks SET done=true,score=$1 WHERE id=$2 AND user_id=$3 RETURNING *',
+        [Number(score),req.params.id,req.user.id]
+    );
+
+    r
+        ? res.json(r)
+        : res.status(404).json({error:'Mock not found.'});
+}));
+A.delete('/mocks/:id',wrap(async(req,res)=>{
+    if (!/^[1-9]\d*$/.test(req.params.id)) {
+        return bad(res,'Invalid mock ID.');
+    }
+
+    const deleted = await q(
+        'DELETE FROM mocks WHERE id=$1 AND user_id=$2 RETURNING id',
+        [req.params.id,req.user.id]
+    );
+
+    if (!deleted.length) {
+        return res.status(404).json({error:'Mock not found.'});
+    }
+
+    res.json({ok:true});
+}));
 
 A.get('/analytics/me',wrap(async(req,res)=>{const id=req.user.id;
  const[t]=await q('SELECT count(*)::int total, count(*) FILTER(WHERE difficulty=\'Hard\')::int hard FROM problems WHERE user_id=$1',[id]);
@@ -115,3 +292,4 @@ A.use(connect);
 app.use('/api',(req,res)=>res.status(404).json({error:'Not found'}));
 app.use((err,req,res,next)=>{console.error(err);res.status(500).json({error:'Something went wrong. Try again.'})});
 app.listen(process.env.PORT||3000,()=>console.log('PlaceReady running'));startAutoSync();
+
