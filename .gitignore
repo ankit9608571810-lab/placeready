@@ -1,2 +1,9 @@
 node_modules
 .env
+
+# Local security test files
+admin-cookie.txt
+student-cookie.txt
+security-auth-test.sh
+security-auth-test.sh.save
+security-test.sh
