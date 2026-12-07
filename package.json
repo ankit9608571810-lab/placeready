@@ -8,6 +8,7 @@
   "migrate": "node src/migrate.js"
  },
  "dependencies": {
+  "argon2": "^0.45.2",
   "bcryptjs": "^2.4.3",
   "cookie-parser": "^1.4.6",
   "dotenv": "^16.4.5",

@@ -1,5 +1,6 @@
 import 'dotenv/config';import express from 'express';import helmet from 'helmet';import cookieParser from 'cookie-parser';
 import rateLimit from 'express-rate-limit';import bcrypt from 'bcryptjs';
+import argon2 from 'argon2';
 import {q} from './db.js';import {R as connect} from './connect.js';import {startAutoSync} from './leetcode.js';import {wrap,bad,auth,admin,sign,setCookie,BRANCHES,TOPICS,eligibility} from './util.js';
 if(!process.env.JWT_SECRET||process.env.JWT_SECRET.length<24)throw new Error('Set JWT_SECRET (24+ chars) in .env');
 const app=express();app.set('trust proxy',1);app.use(helmet(),express.json({limit:'50kb'}),cookieParser(),express.static('public'));
@@ -15,12 +16,57 @@ A.post('/auth/signup',limiter,wrap(async(req,res)=>{
  if(!name?.trim()||!/^\S+@\S+\.\S+$/.test(email||'')||(password||'').length<8||!profileOk({branch,cgpa,backlogs}))return bad(res,'Check name, email, an 8+ character password, branch, CGPA and backlogs.');
  const e=email.toLowerCase().trim();
  const role=(process.env.ADMIN_EMAILS||'').toLowerCase().split(',').map(s=>s.trim()).includes(e)?'admin':'student';
- try{const[u]=await q('INSERT INTO users(name,email,password_hash,role,branch,cgpa,backlogs) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *',[name.trim(),e,await bcrypt.hash(password,12),role,branch,cgpa,backlogs]);
-  setCookie(res,sign(u));res.status(201).json(pub(u))}
- catch(err){if(err.code==='23505')return res.status(409).json({error:'That email already has an account.'});throw err}}));
+ try {
+    const passwordHash = await argon2.hash(password, {
+        type: argon2.argon2id
+    });
+
+    const [u] = await q(
+        'INSERT INTO users(name,email,password_hash,role,branch,cgpa,backlogs) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *',
+        [name.trim(), e, passwordHash, role, branch, cgpa, backlogs]
+    );
+
+    setCookie(res, sign(u));
+    res.status(201).json(pub(u));
+
+} catch(err) {
+    if(err.code === '23505') {
+        return res.status(409).json({
+            error: 'That email already has an account.'
+        });
+    }
+    throw err;
+}}));
+ 
 A.post('/auth/login',limiter,wrap(async(req,res)=>{
  const[u]=await q('SELECT * FROM users WHERE email=$1',[(req.body.email||'').toLowerCase().trim()]);
- if(!u||!await bcrypt.compare(req.body.password||'',u.password_hash))return res.status(401).json({error:'Email or password is incorrect.'});
+const password = req.body.password || '';
+let isValid = false;
+
+if (u) {
+    if (u.password_hash.startsWith('$2')) {
+        isValid = await bcrypt.compare(password, u.password_hash);
+
+        if (isValid) {
+            const newHash = await argon2.hash(password, {
+                type: argon2.argon2id
+            });
+
+            await q(
+                'UPDATE users SET password_hash=$1 WHERE id=$2',
+                [newHash, u.id]
+            );
+        }
+    } else if (u.password_hash.startsWith('$argon2id$')) {
+        isValid = await argon2.verify(u.password_hash, password);
+    }
+}
+
+if (!isValid) {
+    return res.status(401).json({
+        error: 'Email or password is incorrect.'
+    });
+}
  setCookie(res,sign(u));res.json(pub(u))}));
 A.post('/auth/logout',(req,res)=>res.clearCookie('token').json({ok:true}));
 
