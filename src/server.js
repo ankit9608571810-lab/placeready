@@ -45,16 +45,17 @@ let isValid = false;
 
 if (u) {
     if (u.password_hash.startsWith('$2')) {
+        console.log("BCRYPT LOGIN DETECTED");
         isValid = await bcrypt.compare(password, u.password_hash);
 
-        if (isValid) {
+        if (isValid) {console.log("Bcrypt password verified. Upgrading to Argon2id...");
             const newHash = await argon2.hash(password, {
                 type: argon2.argon2id
             });
 
             await q(
-                'UPDATE users SET password_hash=$1 WHERE id=$2',
-                [newHash, u.id]
+                'UPDATE users SET password_hash=$1 WHERE id=$2 AND password_hash=$3',
+                [newHash, u.id,u.password_hash]
             );
         }
     } else if (u.password_hash.startsWith('$argon2id$')) {
