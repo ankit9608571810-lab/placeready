@@ -210,6 +210,7 @@ async function assessmentAdmin(students){
       <p class="mut">${a.question_count} questions · ${a.assigned_count} assigned · ${a.submitted_count} submitted</p>
       <p class="mut">Deadline: ${esc(a.deadline_at)}</p>
       ${a.status==='Draft'?`<button type="button" class="btn sm" data-publish-assessment="${a.id}">Publish</button>`:''}
+      <button type="button" class="btn sm" data-view-results="${a.id}">View Results</button>
      </div>`).join('')||'<p class="mut">No assessments created yet.</p>'}
    </div>`;
  };
@@ -235,6 +236,86 @@ async function assessmentAdmin(students){
   </div>`;
  }
 
+
+ async function showAssessmentResults(id){
+  box.dataset.resultsAssessment=id;
+  try{
+   const data=await api('GET',`/assessments/${id}/results`);
+   const {assessment,students,answers}=data;
+
+   box.innerHTML=`
+    <div class="row">
+     <div>
+      <h3>${esc(assessment.title)} — Results</h3>
+      <p class="mut">${students.length} assigned students</p>
+     </div>
+     <button type="button" class="btn ghost" data-back-assessments>Back</button>
+    </div>
+
+    ${students.map(st=>{
+     const studentAnswers=answers.filter(a=>Number(a.assignment_id)===Number(st.assignment_id));
+     const total=Number(st.auto_score||0)+Number(st.manual_score||0);
+     const pending=studentAnswers.filter(a=>a.type!=='MCQ'&&a.marks_awarded===null).length;
+
+     return `
+      <div class="panel">
+       <h3>${esc(st.name)}</h3>
+       <p class="mut">${esc(st.email)} · ${esc(st.branch||'')}</p>
+       <p>Status: <span class="tag">${esc(st.status)}</span></p>
+       <p class="mut">Submitted: ${st.submitted_at?fmt(st.submitted_at):'Not submitted'}</p>
+
+       <div class="grid">
+        <div class="stat"><b>${Number(st.auto_score||0)}</b><span>MCQ score</span></div>
+        <div class="stat"><b>${Number(st.manual_score||0)}</b><span>Manual score</span></div>
+        <div class="stat"><b>${total}</b><span>Total score</span></div>
+       </div>
+
+       ${st.status==='Submitted'?
+        `<p class="mut">${pending} written questions awaiting grading.</p>`:
+        '<p class="mut">Student has not submitted this assessment yet.</p>'}
+
+       ${studentAnswers.map(a=>`
+        <div class="panel">
+         <h4>Question ${a.question_order} · ${esc(a.type)}</h4>
+         <p>${esc(a.question)}</p>
+         <p><b>Student answer:</b></p>
+         <div style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(a.answer??'No answer submitted')}</div>
+         <p class="mut">Maximum marks: ${Number(a.maximum_marks)}</p>
+
+         ${a.type==='MCQ'?`
+          <p>Selected option: ${esc(a.answer||'Not answered')}</p>
+          <p>Correct option: ${esc(a.correct_option||'')}</p>
+          <p class="ok">Automatically awarded: ${Number(a.marks_awarded||0)} marks</p>
+         `:`
+          <div class="grade-answer">
+           <label>Marks awarded</label>
+           <input class="grade-marks" type="number"
+            min="0" max="${Number(a.maximum_marks)}" step="0.01"
+            value="${a.marks_awarded===null?'':Number(a.marks_awarded)}"
+            ${st.status!=='Submitted'?'disabled':''}>
+
+           <label>Feedback</label>
+           <textarea class="grade-feedback" maxlength="2000"
+            ${st.status!=='Submitted'?'disabled':''}>${esc(a.feedback||'')}</textarea>
+
+           ${st.status==='Submitted'?`
+            <button type="button" class="btn sm"
+             data-grade-answer="${a.answer_id}">Save Grade</button>
+           `:''}
+          </div>
+         `}
+        </div>
+       `).join('')||'<p class="mut">No answers submitted yet.</p>'}
+      </div>
+     `;
+    }).join('')}
+   `;
+  }catch(err){
+   fail(err);
+  }
+ }
+
+
  await load();
 
  box.onchange=e=>{
@@ -249,6 +330,48 @@ async function assessmentAdmin(students){
  };
 
  box.onclick=e=>{
+  const resultsButton=e.target.closest('[data-view-results]');
+  if(resultsButton){
+   showAssessmentResults(Number(resultsButton.dataset.viewResults));
+   return;
+  }
+
+  if(e.target.closest('[data-back-assessments]')){
+   load();
+   return;
+  }
+
+  const gradeButton=e.target.closest('[data-grade-answer]');
+  if(gradeButton){
+   const answerId=Number(gradeButton.dataset.gradeAnswer);
+   const row=gradeButton.closest('.grade-answer');
+   const marks=Number(row.querySelector('.grade-marks').value);
+   const feedback=row.querySelector('.grade-feedback').value;
+
+   if(row.querySelector('.grade-marks').value.trim()===''||
+      !Number.isFinite(marks)||marks<0||
+      marks>Number(row.querySelector('.grade-marks').max)){
+    say('Enter valid marks within the maximum allowed.',true);
+    return;
+   }
+
+   gradeButton.disabled=true;
+   (async()=>{
+    try{
+     await api('PATCH',`/assessments/${box.dataset.resultsAssessment}/answers/${answerId}/grade`,{
+      marks_awarded:marks,
+      feedback
+     });
+     say('Grade saved successfully.');
+     await showAssessmentResults(Number(box.dataset.resultsAssessment));
+    }catch(err){
+     gradeButton.disabled=false;
+     fail(err);
+    }
+   })();
+   return;
+  }
+
   const publishButton=e.target.closest('[data-publish-assessment]');
   if(publishButton){
    const id=publishButton.dataset.publishAssessment;
