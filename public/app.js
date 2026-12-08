@@ -130,6 +130,22 @@ async function batch() {
       </div>
     </div>
     <div class="panel">
+      <h3>Student problem analysis</h3>
+      <input id="studentSearch" placeholder="Search student by name or email..." style="margin-bottom:10px">
+      <div id="studentList">
+        ${(d.students || []).map(st => `
+          <div class="row" data-student-search="${esc((st.name+' '+st.email+' '+st.branch).toLowerCase())}">
+            <div>
+              <b>${esc(st.name)}</b>
+              <div class="mut">${esc(st.email)} · ${esc(st.branch)} · CGPA ${st.cgpa}</div>
+              <div class="mut">${st.solved} problems solved</div>
+            </div>
+            <button class="btn sm" data-student="${st.id}">View Analysis</button>
+          </div>
+        `).join('') || '<p class="mut">No students registered yet.</p>'}
+      </div>
+    </div>
+    <div class="panel">
       <h3>Eligible students per company</h3>
       ${d.perCompany.map(c => `<div class="row"><span style="width:140px">${esc(c.name)}</span><div class="bar" style="flex:1"><i style="width:${c.eligible / mx * 100}%"></i></div><b>${c.eligible}</b></div>`).join('')}
     </div>
@@ -152,9 +168,88 @@ async function batch() {
         `).join('') || '<p class="mut">No solved questions yet.</p>'}
       </div>
     </div>`;
+  document.querySelectorAll('[data-student]').forEach(b => {
+    b.onclick = act(async () => studentAnalysis(b.dataset.student));
+  });
+
+  if ($('#studentSearch')) $('#studentSearch').oninput = e => {
+    const value = e.target.value.toLowerCase();
+    document.querySelectorAll('#studentList [data-student-search]').forEach(row => {
+      row.style.display = row.dataset.studentSearch.includes(value) ? '' : 'none';
+    });
+  };
+
   if ($('#qs')) $('#qs').oninput = e => {
     const v = e.target.value.toLowerCase();
     document.querySelectorAll('#ql .row').forEach(r => r.style.display = r.dataset.s.includes(v) ? '' : 'none');
+  };
+}
+
+
+async function studentAnalysis(id) {
+  const d = await api('GET', '/analytics/student/' + encodeURIComponent(id));
+  const st = d.student;
+  const mx = Math.max(1, ...d.topics.map(t => t.total));
+
+  $('#v').innerHTML = `
+    <div class="panel">
+      <button class="btn ghost sm" id="backToBatch">← Back to Batch</button>
+      <h2 style="margin-top:14px">${esc(st.name)}</h2>
+      <p class="mut">${esc(st.email)} · ${esc(st.branch)} · CGPA ${st.cgpa} · Backlogs ${st.backlogs}</p>
+    </div>
+
+    <div class="panel">
+      <h3>Problem-solving overview</h3>
+      <div class="grid">
+        <div class="stat"><b>${d.summary.total}</b><span>Total solved</span></div>
+        <div class="stat"><b>${d.summary.easy}</b><span>Easy</span></div>
+        <div class="stat"><b>${d.summary.medium}</b><span>Medium</span></div>
+        <div class="stat"><b>${d.summary.hard}</b><span>Hard</span></div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h3>Topic-wise performance</h3>
+      ${d.topics.map(t => `
+        <div class="row">
+          <span style="width:100px">${esc(t.topic)}</span>
+          <div class="bar" style="flex:1"><i style="width:${t.total/mx*100}%"></i></div>
+          <b>${t.total}</b>
+        </div>
+      `).join('') || '<p class="mut">No problems solved yet.</p>'}
+    </div>
+
+    <div class="panel">
+      <h3>Last 30 days</h3>
+      ${d.week.filter(x => x.total > 0).map(x => `
+        <div class="row"><span>${day(x.day)}</span><b>${x.total} solved</b></div>
+      `).join('') || '<p class="mut">No problems solved in the last 30 days.</p>'}
+    </div>
+
+    <div class="panel">
+      <h3>Solved problem history (${d.problems.length})</h3>
+      <input id="problemSearch" placeholder="Search title or topic..." style="margin-bottom:10px">
+      <div id="studentProblems">
+        ${d.problems.map(p => `
+          <div class="row" data-problem-search="${esc((p.title+' '+p.topic+' '+p.difficulty).toLowerCase())}">
+            <div>
+              <b>${esc(p.title)}</b>
+              <div class="mut">${esc(p.topic)} · ${day(p.solved_on)} · ${esc(p.source || 'manual')}</div>
+            </div>
+            <span class="tag ${p.difficulty==='Easy'?'ok':p.difficulty==='Hard'?'bad':'warn'}">${esc(p.difficulty)}</span>
+          </div>
+        `).join('') || '<p class="mut">No problems logged yet.</p>'}
+      </div>
+    </div>
+  `;
+
+  $('#backToBatch').onclick = act(batch);
+
+  $('#problemSearch').oninput = e => {
+    const value = e.target.value.toLowerCase();
+    document.querySelectorAll('#studentProblems [data-problem-search]').forEach(row => {
+      row.style.display = row.dataset.problemSearch.includes(value) ? '' : 'none';
+    });
   };
 }
 

@@ -280,12 +280,73 @@ A.get('/analytics/me',wrap(async(req,res)=>{const id=req.user.id;
  const week=await q('SELECT d::date AS day,(SELECT count(*)::int FROM problems WHERE user_id=$1 AND solved_on=d::date) n FROM generate_series(CURRENT_DATE-6,CURRENT_DATE,\'1 day\') d',[id]);
  const[m]=await q('SELECT count(*) FILTER(WHERE done)::int done, round(avg(score),1) avg_score FROM mocks WHERE user_id=$1',[id]);
  res.json({...t,topics,week,mocks:m})}));
+A.get('/analytics/student/:id', admin, wrap(async (req, res) => {
+  const id = Number(req.params.id);
+
+  if (!Number.isSafeInteger(id) || id < 1) {
+    return bad(res, 'Invalid student ID.');
+  }
+
+  const [student] = await q(
+    'SELECT id,name,email,branch,cgpa,backlogs,created_at FROM users WHERE id=$1 AND role=$2',
+    [id, 'student']
+  );
+
+  if (!student) {
+    return res.status(404).json({error:'Student not found.'});
+  }
+
+  const [summary] = await q(`
+    SELECT
+      count(*)::int total,
+      count(*) FILTER (WHERE difficulty='Easy')::int easy,
+      count(*) FILTER (WHERE difficulty='Medium')::int medium,
+      count(*) FILTER (WHERE difficulty='Hard')::int hard
+    FROM problems WHERE user_id=$1
+  `, [id]);
+
+  const topics = await q(
+    'SELECT topic,count(*)::int total FROM problems WHERE user_id=$1 GROUP BY topic ORDER BY total DESC,topic',
+    [id]
+  );
+
+  const week = await q(`
+    SELECT d::date AS day,
+      (SELECT count(*)::int FROM problems
+       WHERE user_id=$1 AND solved_on=d::date) total
+    FROM generate_series(CURRENT_DATE-29,CURRENT_DATE,'1 day') d
+  `, [id]);
+
+  const problems = await q(`
+    SELECT id,title,topic,difficulty,solved_on,source
+    FROM problems WHERE user_id=$1
+    ORDER BY solved_on DESC,id DESC
+  `, [id]);
+
+  res.json({
+    student:{...student,cgpa:+student.cgpa},
+    summary,
+    topics,
+    week,
+    problems
+  });
+}));
+
 A.get('/analytics/batch', admin, wrap(async (req, res) => {
   const [s] = await q('SELECT count(*)::int students, round(avg(cgpa),2) avg_cgpa FROM users WHERE role=\'student\'');
   const perCompany = await q('SELECT c.name,count(u.id)::int eligible FROM companies c LEFT JOIN users u ON u.role=\'student\' AND u.cgpa>=c.min_cgpa AND u.backlogs<=c.max_backlogs AND u.branch=ANY(c.branches) GROUP BY c.id ORDER BY c.drive_date');
   const leaders = await q('SELECT u.name,count(p.id)::int solved FROM users u LEFT JOIN problems p ON p.user_id=u.id WHERE u.role=\'student\' GROUP BY u.id ORDER BY solved DESC LIMIT 10');
+  const students = await q(`
+    SELECT u.id,u.name,u.email,u.branch,u.cgpa,u.backlogs,
+           count(p.id)::int solved
+    FROM users u
+    LEFT JOIN problems p ON p.user_id=u.id
+    WHERE u.role='student'
+    GROUP BY u.id
+    ORDER BY u.name
+  `);
   const solvedQuestions = await q('SELECT p.title,p.topic,p.difficulty,count(DISTINCT p.user_id)::int solved_count,array_agg(DISTINCT u.name ORDER BY u.name) students FROM problems p JOIN users u ON u.id=p.user_id WHERE u.role=\'student\' GROUP BY p.title,p.topic,p.difficulty ORDER BY solved_count DESC,p.title ASC');
-  res.json({ ...s, perCompany, leaders, solvedQuestions });
+  res.json({ ...s, perCompany, leaders, students, solvedQuestions });
 }));
 
 A.use(connect);
