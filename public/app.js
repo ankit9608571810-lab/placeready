@@ -769,6 +769,7 @@ async function mock(){
     </div><span class="tag">${esc(x.status)}</span></div>
    `).join('')||'<p class="mut">No interviews assigned to you yet.</p>'}
   </div>
+    ${user.role==='admin' ? `
   <div class="panel"><h2>Schedule a mock interview</h2>
    <form id="mf" class="cols">
     <label>Type<select id="mt"><option>Technical</option><option>HR</option><option>Behavioral</option></select></label>
@@ -777,6 +778,7 @@ async function mock(){
     <label>Date and time<input id="mw" type="datetime-local" required></label>
    </form><button class="btn" id="ms">Schedule mock</button>
   </div>
+  ` : ''}
   <div class="panel"><h3>Your personal mocks</h3>
    ${mocks.map(x=>`
     <div class="row"><div><b>${esc(x.type)}</b> ${x.company?'· '+esc(x.company):''}
@@ -792,7 +794,7 @@ async function mock(){
   b.onclick=()=>openAssessment(Number(b.dataset.startAssessment));
  });
 
- $('#ms').onclick=act(async()=>{
+  if(user.role==='admin') $('#ms').onclick=act(async()=>{
   if(!$('#mf').reportValidity())return;
   await api('POST','/mocks',{
    type:$('#mt').value,company:$('#mc').value,
