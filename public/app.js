@@ -209,6 +209,7 @@ async function assessmentAdmin(students){
       <span class="tag">${esc(a.status)}</span>
       <p class="mut">${a.question_count} questions · ${a.assigned_count} assigned · ${a.submitted_count} submitted</p>
       <p class="mut">Deadline: ${esc(a.deadline_at)}</p>
+      ${a.status==='Draft'?`<button type="button" class="btn sm" data-publish-assessment="${a.id}">Publish</button>`:''}
      </div>`).join('')||'<p class="mut">No assessments created yet.</p>'}
    </div>`;
  };
@@ -248,6 +249,24 @@ async function assessmentAdmin(students){
  };
 
  box.onclick=e=>{
+  const publishButton=e.target.closest('[data-publish-assessment]');
+  if(publishButton){
+   const id=publishButton.dataset.publishAssessment;
+   if(!confirm('Publish this assessment? Assigned students will be able to see it.'))return;
+   publishButton.disabled=true;
+   (async()=>{
+    try{
+     await api('PATCH',`/assessments/${id}/publish`);
+     await load();
+     say('Assessment published successfully.');
+    }catch(err){
+     publishButton.disabled=false;
+     say(err.message,true);
+    }
+   })();
+   return;
+  }
+
   if(e.target.id==='addAssessmentQuestion'){
    const list=$('#assessmentQuestions');
    const n=list.querySelectorAll('.assessment-question').length+1;

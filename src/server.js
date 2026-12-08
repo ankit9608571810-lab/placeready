@@ -619,6 +619,53 @@ A.post('/assessments', admin, wrap(async (req, res) => {
 
 
 // LIST ASSESSMENTS: ADMINS SEE ALL; STUDENTS SEE ASSIGNED ONLY
+A.patch('/assessments/:id/publish', admin, wrap(async (req, res) => {
+  const id = Number(req.params.id);
+
+  if (!Number.isSafeInteger(id) || id < 1) {
+    return res.status(400).json({error:'Invalid assessment ID.'});
+  }
+
+  const existing = await q(`
+    SELECT a.id,a.status,a.deadline_at,
+      (SELECT count(*)::int FROM assessment_questions WHERE assessment_id=a.id) AS question_count,
+      (SELECT count(*)::int FROM assessment_assignments WHERE assessment_id=a.id) AS assigned_count
+    FROM assessments a
+    WHERE a.id=$1
+  `,[id]);
+
+  if (!existing.length) {
+    return res.status(404).json({error:'Assessment not found.'});
+  }
+
+  const assessment = existing[0];
+
+  if (assessment.status !== 'Draft') {
+    return res.status(409).json({error:'Only Draft assessments can be published.'});
+  }
+
+  if (new Date(assessment.deadline_at) <= new Date()) {
+    return res.status(409).json({error:'The assessment deadline has already passed.'});
+  }
+
+  if (assessment.question_count < 1 || assessment.assigned_count < 1) {
+    return res.status(409).json({error:'Assessment needs at least one question and one assigned student.'});
+  }
+
+  const updated = await q(`
+    UPDATE assessments
+    SET status='Published'
+    WHERE id=$1 AND status='Draft' AND deadline_at>now()
+    RETURNING id,title,status,starts_at,deadline_at
+  `,[id]);
+
+  if (!updated.length) {
+    return res.status(409).json({error:'Assessment could not be published. Please refresh and try again.'});
+  }
+
+  res.json(updated[0]);
+}));
+
 A.get('/assessments', wrap(async (req, res) => {
   if (req.user.role === 'admin') {
     const assessments = await q(`
