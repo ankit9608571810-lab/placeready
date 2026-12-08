@@ -14,13 +14,13 @@ It also provides administrators with tools to manage students, companies, assess
 
 ### 👨‍🎓 Student Features
 
-- **Student Dashboard:** Access placement preparation activities from one place.
-- **LeetCode Integration:** Connect and track coding practice progress.
-- **Company-wise Preparation:** Explore company-specific placement preparation questions.
+- **Student Dashboard:** Access all placement preparation activities from a centralized dashboard.
+- **LeetCode Integration:** Connect your LeetCode account and track your coding practice progress.
+- **Company-wise Preparation:** Explore company-specific interview questions and placement preparation resources.
 - **Online Assessments:** Attempt assessments assigned by administrators.
-- **Assessment Results:** View final scores and feedback after the administrator releases the results.
-- **Mock Interviews:** View and manage scheduled mock interviews.
-- **Progress Tracking:** Monitor preparation activities and performance.
+- **Assessment Results:** View scores and administrator feedback once results are released.
+- **Mock Interviews:** View scheduled mock interviews and track interview details.
+- **Progress Tracking:** Monitor coding practice, assessment performance, and overall placement preparation progress.
 
 ### 👨‍💼 Admin Features
 
