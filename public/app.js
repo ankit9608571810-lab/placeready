@@ -347,6 +347,118 @@ async function assessmentAdmin(students){
  };
 }
 
+
+let assessmentTimer = null;
+
+async function openAssessment(id) {
+ try {
+  const attempt = await api('POST', `/assessments/${id}/start`, {});
+  const {assessment, assignment, questions} = attempt;
+
+  if (assessmentTimer) clearInterval(assessmentTimer);
+
+  $('#v').innerHTML = `
+   <div class="panel">
+    <h2>${esc(assessment.title)}</h2>
+    <p class="mut">${esc(assessment.description || '')}</p>
+    <p>Time remaining: <b id="assessmentTimer">Loading...</b></p>
+    <p class="mut">Deadline: ${fmt(assessment.deadline_at)}</p>
+   </div>
+   <form id="assessmentAnswerForm">
+    ${questions.map((q,i)=>`
+     <div class="panel">
+      <h3>Question ${i+1} · ${esc(q.type)} · ${q.marks} marks</h3>
+      <p>${esc(q.question)}</p>
+      ${q.type === 'MCQ'
+       ? (Array.isArray(q.options) ? q.options : []).map(o=>`
+         <label style="display:block;margin:10px 0">
+          <input type="radio" name="q${q.id}" value="${esc(o.key)}">
+          ${esc(o.key)}. ${esc(o.text)}
+         </label>
+        `).join('')
+       : `<textarea data-answer-question="${q.id}" rows="5" maxlength="20000" placeholder="Write your answer here"></textarea>`
+      }
+     </div>
+    `).join('')}
+    <div class="panel">
+     <button class="btn" type="submit" id="submitAssessment">Submit assessment</button>
+     <button class="btn ghost" type="button" id="backAssessments">Back</button>
+    </div>
+   </form>
+  `;
+
+  const expiry = new Date(assignment.expires_at).getTime();
+  const timerElement = $('#assessmentTimer');
+  const submitButton = $('#submitAssessment');
+
+  function updateTimer() {
+   const remaining = Math.max(0, expiry - Date.now());
+   const minutes = Math.floor(remaining / 60000);
+   const seconds = Math.floor((remaining % 60000) / 1000);
+
+   timerElement.textContent =
+    `${String(minutes).padStart(2,'0')}:${String(seconds).padStart(2,'0')}`;
+
+   if (remaining <= 0) {
+    clearInterval(assessmentTimer);
+    submitButton.disabled = true;
+    timerElement.textContent = 'Time expired';
+   }
+  }
+
+  updateTimer();
+  assessmentTimer = setInterval(updateTimer, 1000);
+
+  $('#backAssessments').onclick = () => {
+   clearInterval(assessmentTimer);
+   mock();
+  };
+
+  $('#assessmentAnswerForm').onsubmit = async e => {
+   e.preventDefault();
+
+   if (!confirm('Are you sure you want to submit this assessment?')) return;
+
+   submitButton.disabled = true;
+
+   const answers = questions.map(q => {
+    let answer = '';
+
+    if (q.type === 'MCQ') {
+     answer = document.querySelector(`input[name="q${q.id}"]:checked`)?.value || '';
+    } else {
+     answer = $(`[data-answer-question="${q.id}"]`).value;
+    }
+
+    return {question_id:q.id,answer};
+   });
+
+   try {
+    const result = await api('POST', `/assessments/${assessment.id}/submit`, {answers});
+    clearInterval(assessmentTimer);
+
+    $('#v').innerHTML = `
+     <div class="panel">
+      <h2>Assessment submitted successfully!</h2>
+      <p>Automatically graded marks: <b>${result.auto_score}</b></p>
+      <p>Questions awaiting manual evaluation: <b>${result.manual_questions_pending}</b></p>
+      <p>Total questions: ${result.total_questions}</p>
+      <button class="btn" id="backToAssessments">Back to assessments</button>
+     </div>
+    `;
+
+    $('#backToAssessments').onclick = mock;
+   } catch(err) {
+    submitButton.disabled = false;
+    fail(err);
+   }
+  };
+
+ } catch(err) {
+  fail(err);
+ }
+}
+
 async function mock(){
  if(user.role==='admin'){
   const [events,students]=await Promise.all([
@@ -469,10 +581,43 @@ async function mock(){
   return;
  }
 
- const [mocks,assigned]=await Promise.all([
-  api('GET','/mocks'),api('GET','/interviews')
+ const [mocks,assigned,assessments]=await Promise.all([
+  api('GET','/mocks'),
+  api('GET','/interviews'),
+  api('GET','/assessments')
  ]);
  $('#v').innerHTML=`
+  <div class="panel">
+   <h2>Online Assessments</h2>
+   ${assessments.map(a=>{
+    const expired = a.assignment_status === 'Expired' ||
+     (a.assignment_status === 'In Progress' &&
+      a.expires_at && new Date(a.expires_at) <= new Date()) ||
+     new Date(a.deadline_at) <= new Date();
+
+    const future = new Date(a.starts_at) > new Date();
+    const status = expired ? 'Expired' : a.assignment_status;
+
+    return `
+     <div class="row">
+      <div>
+       <b>${esc(a.title)}</b>
+       <div class="mut">${esc(a.description || '')}</div>
+       <div class="mut">Questions: ${a.question_count} · Time: ${a.time_limit_minutes} minutes</div>
+       <div class="mut">Starts: ${fmt(a.starts_at)} · Deadline: ${fmt(a.deadline_at)}</div>
+      </div>
+      <span>
+       <span class="tag">${esc(status)}</span>
+       ${!expired && ['Assigned','In Progress'].includes(a.assignment_status)
+        ? `<button class="btn sm" data-start-assessment="${a.id}" ${future?'disabled':''}>
+            ${a.assignment_status === 'In Progress' ? 'Resume' : 'Start'} Assessment
+           </button>`
+        : ''}
+      </span>
+     </div>
+    `;
+   }).join('') || '<p class="mut">No assessments assigned to you yet.</p>'}
+  </div>
   <div class="panel"><h2>Interviews assigned to you</h2>
    ${assigned.map(x=>`
     <div class="row"><div><b>${esc(x.type)}</b> ${x.company?'· '+esc(x.company):''}
@@ -499,6 +644,10 @@ async function mock(){
      <button class="btn ghost sm" data-del="${x.id}">Remove</button>
     </span></div>`).join('')||'<p class="mut">No personal mocks yet.</p>'}
   </div>`;
+
+ document.querySelectorAll('[data-start-assessment]').forEach(b=>{
+  b.onclick=()=>openAssessment(Number(b.dataset.startAssessment));
+ });
 
  $('#ms').onclick=act(async()=>{
   if(!$('#mf').reportValidity())return;
