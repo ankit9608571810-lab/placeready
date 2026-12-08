@@ -35,3 +35,7 @@ android/*.log
 
 # Local backup files
 *.backup*
+# Android signing files
+*.keystore
+*.jks
+key.properties
