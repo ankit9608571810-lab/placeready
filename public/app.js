@@ -15,16 +15,7 @@ const fmt=s=>new Date(s).toLocaleString('en',{dateStyle:'medium',timeStyle:'shor
 function authView(mode='login'){
  const su=mode==='signup';
  $('#app').innerHTML=`<div class="auth panel"><h1><span class="logo"><i>Place</i>Ready</span></h1>
- <p class="mut">Track practice, seefunction render(){
- function render(){
- const tabs=[
-  ['dash','Dashboard'],
-  ...(user.role==='student'?[['code','Coding']]:[]),
-  ['co','Companies'],
-  ['mock','Mock interviews'],
-  ...(user.role==='admin'?[['batch','Batch']]:[]),
-  ['me','Profile']
- ]; what each company asks, and schedule mock interviews.</p>
+ <p class="mut">Track practice, see what each company asks, and schedule mock interviews.</p>
  <form id="af">${su?'<label>Full name<input id="n" required></label>':''}
  <label>Email<input id="e" type="email" required autocomplete="email"></label>
  <label>Password (8+ characters)<input id="p" type="password" minlength="8" required autocomplete="${su?'new-password':'current-password'}"></label>
