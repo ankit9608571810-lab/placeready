@@ -136,18 +136,371 @@ function plan(c,d,adm){
  ${adm?`<h3 style="margin-top:10px">Manage questions</h3>${d.problems.map(p=>`<div class="row"><span>${esc(p.title)} <span class="mut">${esc(p.slug)}</span></span><button class="btn ghost sm" data-rq="${esc(p.slug)}" aria-label="Remove ${esc(p.title)}">Remove</button></div>`).join('')}
  <label style="margin-top:10px">Add questions, one per line: slug, topic, difficulty, times asked, title<textarea id="qt" placeholder="two-sum, Arrays, Easy, 3, Two Sum"></textarea></label><button class="btn" id="aq">Save questions</button>`:''}</div>`}
 
+
+let interviewSection = 'schedule';
+let editingInterview = null;
+
+
+async function assessmentAdmin(students){
+ const box=$('#assessmentWorkspace');
+ if(!box)return;
+
+ const localDate=d=>{
+  const x=new Date(d.getTime()-d.getTimezoneOffset()*60000);
+  return x.toISOString().slice(0,16);
+ };
+
+ const now=new Date();
+ const start=new Date(now.getTime()+5*60000);
+ const deadline=new Date(now.getTime()+24*60*60000);
+
+ const load=async()=>{
+  const assessments=await api('GET','/assessments');
+  box.innerHTML=`
+   <h3>Create Assessment</h3>
+   <form id="assessmentForm">
+    <label>Assessment title</label>
+    <input name="title" required minlength="3" maxlength="150" placeholder="e.g. JavaScript Technical Test">
+    <label>Description</label>
+    <textarea name="description" maxlength="2000"></textarea>
+
+    <div class="grid">
+     <div><label>Start date and time</label><input name="starts_at" type="datetime-local" value="${localDate(start)}" required></div>
+     <div><label>Deadline</label><input name="deadline_at" type="datetime-local" value="${localDate(deadline)}" required></div>
+    </div>
+
+    <div class="grid">
+     <div><label>Time limit (minutes)</label><input name="time_limit_minutes" type="number" min="1" max="240" value="60" required></div>
+     <div><label>Status</label><select name="status"><option value="Draft">Save as Draft</option><option value="Published">Publish Now</option></select></div>
+    </div>
+
+    <label>Assign assessment to</label>
+    <select name="target" id="assessmentTarget">
+     <option value="all">All students</option>
+     <option value="selected">Selected students</option>
+     <option value="top">Top performers</option>
+    </select>
+
+    <div id="assessmentStudentPicker" style="display:none;max-height:180px;overflow:auto">
+     ${students.map(st=>`<label class="row"><input type="checkbox" name="studentIds" value="${st.id}"> ${esc(st.name)} · ${esc(st.email)}</label>`).join('')}
+    </div>
+    <div id="assessmentTopLimit" style="display:none">
+     <label>Number of top students</label>
+     <input name="topLimit" type="number" min="1" max="500" value="10">
+    </div>
+
+    <hr>
+    <h3>Questions</h3>
+    <div id="assessmentQuestions">
+     ${questionRow(1)}
+    </div>
+    <button type="button" class="btn ghost" id="addAssessmentQuestion">+ Add Question</button>
+    <br><br>
+    <button class="btn" type="submit">Save Assessment</button>
+    <p id="assessmentMessage" class="mut"></p>
+   </form>
+
+   <hr>
+   <h3>Existing Assessments</h3>
+   <div id="assessmentList">
+    ${assessments.map(a=>`
+     <div class="panel">
+      <b>${esc(a.title)}</b>
+      <span class="tag">${esc(a.status)}</span>
+      <p class="mut">${a.question_count} questions · ${a.assigned_count} assigned · ${a.submitted_count} submitted</p>
+      <p class="mut">Deadline: ${esc(a.deadline_at)}</p>
+     </div>`).join('')||'<p class="mut">No assessments created yet.</p>'}
+   </div>`;
+ };
+
+ function questionRow(n){
+  return `<div class="panel assessment-question" data-question="${n}">
+   <h4>Question ${n}</h4>
+   <label>Question type</label>
+   <select class="aq-type">
+    <option>MCQ</option><option>Coding</option><option>Technical</option><option>HR</option>
+   </select>
+   <label>Question</label>
+   <textarea class="aq-text" required maxlength="5000"></textarea>
+   <label>Marks</label>
+   <input class="aq-marks" type="number" min="0.01" step="0.01" value="1" required>
+   <div class="aq-mcq">
+    <label>Options (one option per line)</label>
+    <textarea class="aq-options" placeholder="Option A&#10;Option B&#10;Option C&#10;Option D"></textarea>
+    <label>Correct option (write the exact option text)</label>
+    <input class="aq-correct" type="text">
+   </div>
+   <button type="button" class="btn ghost sm aq-remove">Remove question</button>
+  </div>`;
+ }
+
+ await load();
+
+ box.onchange=e=>{
+  if(e.target.id==='assessmentTarget'){
+   $('#assessmentStudentPicker').style.display=e.target.value==='selected'?'block':'none';
+   $('#assessmentTopLimit').style.display=e.target.value==='top'?'block':'none';
+  }
+  if(e.target.classList.contains('aq-type')){
+   const row=e.target.closest('.assessment-question');
+   row.querySelector('.aq-mcq').style.display=e.target.value==='MCQ'?'block':'none';
+  }
+ };
+
+ box.onclick=e=>{
+  if(e.target.id==='addAssessmentQuestion'){
+   const list=$('#assessmentQuestions');
+   const n=list.querySelectorAll('.assessment-question').length+1;
+   list.insertAdjacentHTML('beforeend',questionRow(n));
+  }
+  if(e.target.classList.contains('aq-remove')){
+   const list=$('#assessmentQuestions');
+   if(list.querySelectorAll('.assessment-question').length>1){
+    e.target.closest('.assessment-question').remove();
+   }
+  }
+ };
+
+ box.onsubmit=async e=>{
+  if(e.target.id!=='assessmentForm')return;
+  e.preventDefault();
+
+  const form=e.target;
+  const message=$('#assessmentMessage');
+  const questions=[...form.querySelectorAll('.assessment-question')].map(row=>{
+   const type=row.querySelector('.aq-type').value;
+   const question={
+    type,
+    question:row.querySelector('.aq-text').value.trim(),
+    marks:Number(row.querySelector('.aq-marks').value)
+   };
+   if(type==='MCQ'){
+    const optionTexts=row.querySelector('.aq-options').value.split('\n').map(x=>x.trim()).filter(Boolean);
+    question.options=optionTexts.map((text,index)=>({key:String.fromCharCode(65+index),text}));
+    const correctText=row.querySelector('.aq-correct').value.trim();
+    question.correct_option=question.options.find(option=>option.text===correctText)?.key||'';
+   }
+   return question;
+  });
+
+  const target=form.elements.target.value;
+  const payload={
+   title:form.elements.title.value.trim(),
+   description:form.elements.description.value.trim(),
+   starts_at:new Date(form.elements.starts_at.value).toISOString(),
+   deadline_at:new Date(form.elements.deadline_at.value).toISOString(),
+   time_limit_minutes:Number(form.elements.time_limit_minutes.value),
+   status:form.elements.status.value,
+   target,
+   questions
+  };
+
+  if(target==='selected'){
+   payload.studentIds=[...form.querySelectorAll('input[name="studentIds"]:checked')].map(x=>Number(x.value));
+   if(!payload.studentIds.length){
+    message.textContent='Select at least one student.';
+    return;
+   }
+  }
+  if(target==='top')payload.topLimit=Number(form.elements.topLimit.value);
+
+  if(questions.some(q=>!q.question||!Number.isFinite(q.marks)||q.marks<=0)){
+   message.textContent='Check every question and its marks.';
+   return;
+  }
+  if(questions.some(q=>q.type==='MCQ'&&(q.options.length<2||q.options.length>6||!q.correct_option))){
+   message.textContent='Each MCQ needs 2 to 6 options and a correct option matching one of them.';
+   return;
+  }
+  if(new Date(payload.deadline_at)<=new Date(payload.starts_at)){
+   message.textContent='Deadline must be after the start time.';
+   return;
+  }
+
+  try{
+   message.textContent='Saving assessment...';
+   await api('POST','/assessments',payload);
+   await load();
+   say('Assessment saved successfully.');
+  }catch(err){
+   message.textContent=err.message;
+  }
+ };
+}
+
 async function mock(){
- const m=await api('GET','/mocks');
- $('#v').innerHTML=`<div class="panel"><h2>Schedule a mock interview</h2><form id="mf" class="cols"><label>Type<select id="mt"><option>Coding round</option><option>Technical interview</option><option>HR interview</option><option>System design</option></select></label>
- <label>Target company (optional)<input id="mc"></label><label>Interviewer or peer<input id="mi" required></label><label>Date and time<input id="mw" type="datetime-local" required></label></form>
- <button class="btn" id="ms">Schedule mock</button></div>
- <div class="panel"><h3>Your mocks</h3>${m.map(x=>`<div class="row"><div><b>${esc(x.type)}</b>${x.company?' · '+esc(x.company):''}<div class="mut">with ${esc(x.interviewer)} · ${fmt(x.scheduled_at)}</div></div>
- <span>${x.done?`<span class="tag ok">Done · ${x.score}/10</span>`:`<span id="s${x.id}"><button class="btn sm" data-fin="${x.id}">Mark done</button></span>`} <button class="btn ghost sm" data-del="${x.id}" aria-label="Remove mock">Remove</button></span></div>`).join('')||'<p class="mut">No mocks yet. Schedule one above.</p>'}</div>`;
- $('#ms').onclick=act(async()=>{if(!$('#mf').reportValidity())return;await api('POST','/mocks',{type:$('#mt').value,company:$('#mc').value,interviewer:$('#mi').value,scheduled_at:new Date($('#mw').value).toISOString()});mock()});
- document.querySelectorAll('[data-fin]').forEach(b=>b.onclick=()=>{const id=b.dataset.fin;
-  $('#s'+id).innerHTML=`<input type="number" min="1" max="10" placeholder="Score /10" style="width:110px" id="sc"> <button class="btn sm" id="sv">Save score</button>`;
-  $('#sv').onclick=act(async()=>{await api('PATCH',`/mocks/${id}/complete`,{score:+$('#sc').value});mock()})});
- document.querySelectorAll('[data-del]').forEach(b=>b.onclick=act(async()=>{await api('DELETE','/mocks/'+b.dataset.del);mock()}))}
+ if(user.role==='admin'){
+  const [events,students]=await Promise.all([
+   api('GET','/interviews'),api('GET','/interviews/students')
+  ]);
+  const localDate=v=>{
+   const d=new Date(v);
+   d.setMinutes(d.getMinutes()-d.getTimezoneOffset());
+   return d.toISOString().slice(0,16);
+  };
+
+  $('#v').innerHTML=`
+   <div class="panel"><h2>Mock Interviews</h2>
+    <button class="btn" id="showSchedule">Schedule Interview</button>
+    <button class="btn ghost" id="showQuestions">Publish Questions</button>
+   </div>
+   ${interviewSection==='schedule'?`
+   <div class="panel">
+    <h3>${editingInterview?'Edit Interview':'Schedule Interview'}</h3>
+    <form id="interviewForm" class="cols">
+     <label>Type<select id="it">
+      <option>Coding round</option><option>Technical interview</option>
+      <option>HR interview</option><option>System design</option>
+     </select></label>
+     <label>Company<input id="ic" maxlength="100"></label>
+     <label>Interviewer<input id="ii" maxlength="100" required></label>
+     <label>Date and time<input id="iw" type="datetime-local" required></label>
+     <label>Duration in minutes<input id="iduration" type="number" min="10" max="240" value="30" required></label>
+     <label>Notes<textarea id="inotes" maxlength="2000"></textarea></label>
+     ${editingInterview?'':`
+      <label>Assign to<select id="itarget">
+       <option value="all">All students</option>
+       <option value="selected">Selected students</option>
+      </select></label>
+      <div id="studentPicker" style="display:none;grid-column:1/-1">
+       <input id="studentFilter" placeholder="Search students">
+       <div style="max-height:240px;overflow:auto">
+        ${students.map(st=>`
+         <label class="row" data-student="${esc((st.name+' '+st.email+' '+st.branch).toLowerCase())}">
+          <span><input type="checkbox" name="interviewStudent" value="${st.id}">
+          ${esc(st.name)} · ${esc(st.email)} · ${esc(st.branch)} · CGPA ${st.cgpa}</span>
+         </label>`).join('')||'<p>No students registered.</p>'}
+       </div>
+      </div>`}
+    </form>
+    <button class="btn" id="saveInterview">${editingInterview?'Save Changes':'Schedule Interview'}</button>
+    ${editingInterview?'<button class="btn ghost" id="cancelEdit">Cancel</button>':''}
+   </div>
+   <div class="panel"><h3>Scheduled Interviews</h3>
+    ${events.map(ev=>`
+     <div class="panel">
+      <div class="row"><div><b>${esc(ev.type)}</b> ${ev.company?'· '+esc(ev.company):''}
+       <div class="mut">${esc(ev.interviewer)} · ${fmt(ev.scheduled_at)} · ${ev.duration_minutes} minutes</div>
+      </div><div>
+       <button class="btn sm" data-edit="${ev.id}">Edit</button>
+       <button class="btn ghost sm" data-cancel="${ev.id}">Cancel</button>
+      </div></div>
+      ${ev.notes?`<p class="mut">${esc(ev.notes)}</p>`:''}
+      <p class="mut">Assigned students: ${ev.students.length}</p>
+      ${ev.students.map(st=>`<div class="row">${esc(st.name)} · ${esc(st.email)} <span class="tag">${esc(st.status)}</span></div>`).join('')}
+     </div>`).join('')||'<p class="mut">No interviews scheduled yet.</p>'}
+   </div>`:`
+   <div class="panel" id="assessmentWorkspace"></div>`}`;
+
+  $('#showSchedule').onclick=()=>{interviewSection='schedule';editingInterview=null;mock()};
+  $('#showQuestions').onclick=()=>{interviewSection='questions';editingInterview=null;mock()};
+  if(interviewSection==='questions'){
+   await assessmentAdmin(students);
+   return;
+  }
+
+
+  if(interviewSection==='schedule'){
+   if($('#itarget')) $('#itarget').onchange=e=>{
+    $('#studentPicker').style.display=e.target.value==='selected'?'block':'none';
+   };
+   if($('#studentFilter')) $('#studentFilter').oninput=e=>{
+    const v=e.target.value.toLowerCase();
+    document.querySelectorAll('[data-student]').forEach(x=>{
+     x.style.display=x.dataset.student.includes(v)?'':'none';
+    });
+   };
+   if(editingInterview){
+    const ev=events.find(x=>x.id===editingInterview);
+    if(ev){
+     $('#it').value=ev.type;$('#ic').value=ev.company||'';
+     $('#ii').value=ev.interviewer;$('#iw').value=localDate(ev.scheduled_at);
+     $('#iduration').value=ev.duration_minutes;$('#inotes').value=ev.notes||'';
+    }
+   }
+   $('#saveInterview').onclick=act(async()=>{
+    if(!$('#interviewForm').reportValidity())return;
+    const body={
+     type:$('#it').value,company:$('#ic').value,
+     interviewer:$('#ii').value,
+     scheduled_at:new Date($('#iw').value).toISOString(),
+     duration_minutes:+$('#iduration').value,notes:$('#inotes').value
+    };
+    if(editingInterview){
+     await api('PATCH','/interviews/'+editingInterview,body);
+    }else{
+     body.target=$('#itarget').value;
+     body.studentIds=[...document.querySelectorAll('input[name="interviewStudent"]:checked')].map(x=>Number(x.value));
+     if(body.target==='selected'&&!body.studentIds.length){
+      say('Select at least one student.',true);return;
+     }
+     await api('POST','/interviews',body);
+    }
+    editingInterview=null;mock();
+   });
+   if($('#cancelEdit')) $('#cancelEdit').onclick=()=>{editingInterview=null;mock()};
+   document.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>{
+    editingInterview=Number(b.dataset.edit);mock();
+   });
+   document.querySelectorAll('[data-cancel]').forEach(b=>b.onclick=act(async()=>{
+    if(!confirm('Cancel this interview and remove its assignments?'))return;
+    await api('DELETE','/interviews/'+b.dataset.cancel);mock();
+   }));
+  }
+  return;
+ }
+
+ const [mocks,assigned]=await Promise.all([
+  api('GET','/mocks'),api('GET','/interviews')
+ ]);
+ $('#v').innerHTML=`
+  <div class="panel"><h2>Interviews assigned to you</h2>
+   ${assigned.map(x=>`
+    <div class="row"><div><b>${esc(x.type)}</b> ${x.company?'· '+esc(x.company):''}
+     <div class="mut">${esc(x.interviewer)} · ${fmt(x.scheduled_at)} · ${x.duration_minutes} minutes</div>
+     ${x.notes?`<div class="mut">${esc(x.notes)}</div>`:''}
+    </div><span class="tag">${esc(x.status)}</span></div>
+   `).join('')||'<p class="mut">No interviews assigned to you yet.</p>'}
+  </div>
+  <div class="panel"><h2>Schedule a mock interview</h2>
+   <form id="mf" class="cols">
+    <label>Type<select id="mt"><option>Technical</option><option>HR</option><option>Behavioral</option></select></label>
+    <label>Company<input id="mc" maxlength="100"></label>
+    <label>Interviewer<input id="mi" required></label>
+    <label>Date and time<input id="mw" type="datetime-local" required></label>
+   </form><button class="btn" id="ms">Schedule mock</button>
+  </div>
+  <div class="panel"><h3>Your personal mocks</h3>
+   ${mocks.map(x=>`
+    <div class="row"><div><b>${esc(x.type)}</b> ${x.company?'· '+esc(x.company):''}
+     <div class="mut">${esc(x.interviewer)} · ${fmt(x.scheduled_at)}</div>
+    </div><span>
+     ${x.done?`<span class="tag ok">Done · ${x.score}/10</span>`:
+      `<span id="s${x.id}"><button class="btn sm" data-fin="${x.id}">Mark done</button></span>`}
+     <button class="btn ghost sm" data-del="${x.id}">Remove</button>
+    </span></div>`).join('')||'<p class="mut">No personal mocks yet.</p>'}
+  </div>`;
+
+ $('#ms').onclick=act(async()=>{
+  if(!$('#mf').reportValidity())return;
+  await api('POST','/mocks',{
+   type:$('#mt').value,company:$('#mc').value,
+   interviewer:$('#mi').value,
+   scheduled_at:new Date($('#mw').value).toISOString()
+  });
+  mock();
+ });
+ document.querySelectorAll('[data-fin]').forEach(b=>b.onclick=()=>{
+  const id=b.dataset.fin;
+  $('#s'+id).innerHTML='<input type="number" min="1" max="10" id="sc" placeholder="Score /10"><button class="btn sm" id="sv">Save score</button>';
+  $('#sv').onclick=act(async()=>{
+   await api('PATCH',`/mocks/${id}/complete`,{score:+$('#sc').value});mock();
+  });
+ });
+ document.querySelectorAll('[data-del]').forEach(b=>b.onclick=act(async()=>{
+  await api('DELETE','/mocks/'+b.dataset.del);mock();
+ }));
+}
 async function batch() {
   const d = await api('GET', '/analytics/batch'), mx = Math.max(1, ...d.perCompany.map(c => c.eligible));
   $('#v').innerHTML = `

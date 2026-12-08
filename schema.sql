@@ -45,3 +45,113 @@ SELECT c.id,v.slug,v.title,v.topic,v.diff,v.f FROM companies c JOIN (VALUES
  ('Helix Analytics','department-highest-salary','Department Highest Salary','SQL','Medium',4)
 ) v(cname,slug,title,topic,diff,f) ON c.name=v.cname
 ON CONFLICT DO NOTHING;
+
+-- ADMIN-CREATED INTERVIEW EVENTS
+CREATE TABLE IF NOT EXISTS interview_events (
+ id SERIAL PRIMARY KEY,
+ created_by INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ type TEXT NOT NULL CHECK(type IN ('Coding round','Technical interview','HR interview','System design')),
+ company TEXT,
+ interviewer TEXT NOT NULL,
+ scheduled_at TIMESTAMPTZ NOT NULL,
+ duration_minutes INT NOT NULL DEFAULT 30 CHECK(duration_minutes BETWEEN 10 AND 240),
+ notes TEXT,
+ created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- STUDENTS ASSIGNED TO EACH INTERVIEW
+CREATE TABLE IF NOT EXISTS interview_assignments (
+ id SERIAL PRIMARY KEY,
+ interview_id INT NOT NULL REFERENCES interview_events(id) ON DELETE CASCADE,
+ student_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ status TEXT NOT NULL DEFAULT 'Scheduled'
+   CHECK(status IN ('Scheduled','Completed','Cancelled')),
+ score INT CHECK(score BETWEEN 1 AND 10),
+ feedback TEXT,
+ UNIQUE(interview_id,student_id)
+);
+
+CREATE INDEX IF NOT EXISTS interview_events_date
+ ON interview_events(scheduled_at);
+
+CREATE INDEX IF NOT EXISTS interview_assignments_student
+ ON interview_assignments(student_id,interview_id);
+
+
+-- PLACE READY ONLINE ASSESSMENT SYSTEM
+
+CREATE TABLE IF NOT EXISTS assessments (
+ id SERIAL PRIMARY KEY,
+ created_by INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ title TEXT NOT NULL CHECK(length(trim(title)) BETWEEN 3 AND 150),
+ description TEXT,
+ status TEXT NOT NULL DEFAULT 'Draft'
+   CHECK(status IN ('Draft','Published','Closed')),
+ starts_at TIMESTAMPTZ NOT NULL,
+ deadline_at TIMESTAMPTZ NOT NULL,
+ time_limit_minutes INT NOT NULL
+   CHECK(time_limit_minutes BETWEEN 1 AND 240),
+ created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+ CHECK(deadline_at > starts_at)
+);
+
+CREATE TABLE IF NOT EXISTS assessment_questions (
+ id SERIAL PRIMARY KEY,
+ assessment_id INT NOT NULL REFERENCES assessments(id) ON DELETE CASCADE,
+ question_order INT NOT NULL CHECK(question_order > 0),
+ type TEXT NOT NULL
+   CHECK(type IN ('MCQ','Coding','Technical','HR')),
+ question TEXT NOT NULL CHECK(length(trim(question)) > 0),
+ options JSONB,
+ correct_option TEXT,
+ marks NUMERIC(6,2) NOT NULL DEFAULT 1 CHECK(marks > 0),
+ created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+ UNIQUE(assessment_id,question_order),
+ CHECK(
+   (type = 'MCQ' AND jsonb_typeof(options) = 'array'
+      AND jsonb_array_length(options) >= 2
+      AND correct_option IS NOT NULL)
+   OR
+   (type <> 'MCQ' AND options IS NULL AND correct_option IS NULL)
+ )
+);
+
+CREATE TABLE IF NOT EXISTS assessment_assignments (
+ id SERIAL PRIMARY KEY,
+ assessment_id INT NOT NULL REFERENCES assessments(id) ON DELETE CASCADE,
+ student_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ status TEXT NOT NULL DEFAULT 'Assigned'
+   CHECK(status IN ('Assigned','In Progress','Submitted','Expired')),
+ started_at TIMESTAMPTZ,
+ expires_at TIMESTAMPTZ,
+ submitted_at TIMESTAMPTZ,
+ auto_score NUMERIC(8,2) NOT NULL DEFAULT 0 CHECK(auto_score >= 0),
+ manual_score NUMERIC(8,2) NOT NULL DEFAULT 0 CHECK(manual_score >= 0),
+ feedback TEXT,
+ UNIQUE(assessment_id,student_id)
+);
+
+CREATE TABLE IF NOT EXISTS assessment_answers (
+ id SERIAL PRIMARY KEY,
+ assignment_id INT NOT NULL
+   REFERENCES assessment_assignments(id) ON DELETE CASCADE,
+ question_id INT NOT NULL
+   REFERENCES assessment_questions(id) ON DELETE CASCADE,
+ answer TEXT,
+ marks_awarded NUMERIC(6,2) CHECK(marks_awarded >= 0),
+ feedback TEXT,
+ evaluated_at TIMESTAMPTZ,
+ UNIQUE(assignment_id,question_id)
+);
+
+CREATE INDEX IF NOT EXISTS assessments_status_deadline
+ ON assessments(status,deadline_at);
+
+CREATE INDEX IF NOT EXISTS assessment_questions_assessment
+ ON assessment_questions(assessment_id,question_order);
+
+CREATE INDEX IF NOT EXISTS assessment_assignments_student
+ ON assessment_assignments(student_id,status);
+
+CREATE INDEX IF NOT EXISTS assessment_answers_assignment
+ ON assessment_answers(assignment_id);

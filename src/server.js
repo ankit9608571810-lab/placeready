@@ -1,7 +1,7 @@
 import 'dotenv/config';import express from 'express';import helmet from 'helmet';import cookieParser from 'cookie-parser';
 import rateLimit from 'express-rate-limit';import bcrypt from 'bcryptjs';
 import argon2 from 'argon2';
-import {q} from './db.js';import {R as connect} from './connect.js';import {startAutoSync} from './leetcode.js';import {wrap,bad,auth,admin,sign,setCookie,BRANCHES,TOPICS,eligibility} from './util.js';
+import {q,pool} from './db.js';import {R as connect} from './connect.js';import {startAutoSync} from './leetcode.js';import {wrap,bad,auth,admin,sign,setCookie,BRANCHES,TOPICS,eligibility} from './util.js';
 if(!process.env.JWT_SECRET||process.env.JWT_SECRET.length<24)throw new Error('Set JWT_SECRET (24+ chars) in .env');
 const app=express();app.set('trust proxy',1);app.use(helmet(),express.json({limit:'50kb'}),cookieParser(),express.static('public'));
 // CSRF defence: cookies are SameSite=Lax and state-changing requests must be JSON.
@@ -272,6 +272,822 @@ A.delete('/mocks/:id',wrap(async(req,res)=>{
     }
 
     res.json({ok:true});
+}));
+
+
+// ADMIN INTERVIEW SCHEDULING
+A.get('/interviews/students', admin, wrap(async (req, res) => {
+  const students = await q(`
+    SELECT id,name,email,branch,cgpa,backlogs
+    FROM users WHERE role='student'
+    ORDER BY name
+  `);
+  res.json(students);
+}));
+
+A.get('/interviews', wrap(async (req, res) => {
+  if (req.user.role === 'admin') {
+    const events = await q(`
+      SELECT e.*,
+        COALESCE(
+          json_agg(json_build_object(
+            'id',u.id,'name',u.name,'email',u.email,
+            'assignment_id',ia.id,'status',ia.status,
+            'score',ia.score,'feedback',ia.feedback
+          ) ORDER BY u.name) FILTER (WHERE u.id IS NOT NULL),
+          '[]'::json
+        ) AS students
+      FROM interview_events e
+      LEFT JOIN interview_assignments ia ON ia.interview_id=e.id
+      LEFT JOIN users u ON u.id=ia.student_id
+      GROUP BY e.id
+      ORDER BY e.scheduled_at DESC
+    `);
+    return res.json(events);
+  }
+
+  const events = await q(`
+    SELECT e.*,ia.id AS assignment_id,ia.status,ia.score,ia.feedback
+    FROM interview_assignments ia
+    JOIN interview_events e ON e.id=ia.interview_id
+    WHERE ia.student_id=$1
+    ORDER BY e.scheduled_at
+  `,[req.user.id]);
+
+  res.json(events);
+}));
+
+A.post('/interviews', admin, wrap(async (req, res) => {
+  const {
+    type,company,interviewer,scheduled_at,
+    duration_minutes,notes,target,studentIds
+  } = req.body;
+
+  const types = ['Coding round','Technical interview','HR interview','System design'];
+  const duration = Number(duration_minutes ?? 30);
+
+  if (
+    !types.includes(type) ||
+    (company != null && (typeof company !== 'string' || company.trim().length > 100)) ||
+    typeof interviewer !== 'string' || !interviewer.trim() || interviewer.trim().length > 100 ||
+    typeof scheduled_at !== 'string' || !Number.isFinite(Date.parse(scheduled_at)) ||
+    !Number.isInteger(duration) || duration < 10 || duration > 240 ||
+    (notes != null && (typeof notes !== 'string' || notes.length > 2000)) ||
+    !['all','selected'].includes(target)
+  ) return bad(res,'Invalid interview details.');
+
+  let ids = [];
+
+  if (target === 'selected') {
+    if (
+      !Array.isArray(studentIds) || !studentIds.length ||
+      studentIds.length > 1000 ||
+      studentIds.some(id => !Number.isSafeInteger(id) || id < 1) ||
+      new Set(studentIds).size !== studentIds.length
+    ) return bad(res,'Select at least one valid student.');
+
+    ids = studentIds;
+
+    const found = await q(
+      'SELECT id FROM users WHERE role=$1 AND id=ANY($2::int[])',
+      ['student',ids]
+    );
+
+    if (found.length !== ids.length) {
+      return bad(res,'One or more selected students do not exist.');
+    }
+  }
+
+  const created = await q(`
+    WITH new_event AS (
+      INSERT INTO interview_events
+        (created_by,type,company,interviewer,scheduled_at,duration_minutes,notes)
+      VALUES ($1,$2,$3,$4,$5,$6,$7)
+      RETURNING id
+    )
+    INSERT INTO interview_assignments(interview_id,student_id)
+    SELECT new_event.id,u.id
+    FROM new_event
+    CROSS JOIN users u
+    WHERE u.role='student'
+      AND ($8::boolean OR u.id=ANY($9::int[]))
+    RETURNING interview_id
+  `,[
+    req.user.id,type,company?.trim() || null,interviewer.trim(),
+    scheduled_at,duration,notes?.trim() || null,
+    target === 'all',ids
+  ]);
+
+  const [event] = await q(
+    'SELECT * FROM interview_events WHERE id=$1',
+    [created[0]?.interview_id]
+  );
+
+  res.status(201).json({
+    ...event,
+    assigned_count:created.length
+  });
+}));
+
+A.patch('/interviews/:id', admin, wrap(async (req, res) => {
+  if (!/^[1-9]\d*$/.test(req.params.id)) {
+    return bad(res,'Invalid interview ID.');
+  }
+
+  const {
+    type,company,interviewer,scheduled_at,
+    duration_minutes,notes
+  } = req.body;
+
+  const types = ['Coding round','Technical interview','HR interview','System design'];
+  const duration = Number(duration_minutes ?? 30);
+
+  if (
+    !types.includes(type) ||
+    (company != null && (typeof company !== 'string' || company.trim().length > 100)) ||
+    typeof interviewer !== 'string' || !interviewer.trim() || interviewer.trim().length > 100 ||
+    typeof scheduled_at !== 'string' || !Number.isFinite(Date.parse(scheduled_at)) ||
+    !Number.isInteger(duration) || duration < 10 || duration > 240 ||
+    (notes != null && (typeof notes !== 'string' || notes.length > 2000))
+  ) return bad(res,'Invalid interview details.');
+
+  const [event] = await q(`
+    UPDATE interview_events
+    SET type=$1,company=$2,interviewer=$3,scheduled_at=$4,
+        duration_minutes=$5,notes=$6
+    WHERE id=$7
+    RETURNING *
+  `,[
+    type,company?.trim() || null,interviewer.trim(),
+    scheduled_at,duration,notes?.trim() || null,req.params.id
+  ]);
+
+  event ? res.json(event) : res.status(404).json({error:'Interview not found.'});
+}));
+
+A.delete('/interviews/:id', admin, wrap(async (req, res) => {
+  if (!/^[1-9]\d*$/.test(req.params.id)) {
+    return bad(res,'Invalid interview ID.');
+  }
+
+  const deleted = await q(
+    'DELETE FROM interview_events WHERE id=$1 RETURNING id',
+    [req.params.id]
+  );
+
+  deleted.length
+    ? res.json({ok:true})
+    : res.status(404).json({error:'Interview not found.'});
+}));
+
+
+// ADMIN: CREATE AND PUBLISH AN ONLINE ASSESSMENT
+A.post('/assessments', admin, wrap(async (req, res) => {
+  const {
+    title, description, starts_at, deadline_at,
+    time_limit_minutes, questions, status,
+    target, studentIds, topLimit
+  } = req.body;
+
+  const timeLimit = Number(time_limit_minutes);
+  const allowedTypes = ['MCQ','Coding','Technical','HR'];
+
+  if (
+    typeof title !== 'string' ||
+    title.trim().length < 3 ||
+    title.trim().length > 150 ||
+    (description != null &&
+      (typeof description !== 'string' || description.length > 3000)) ||
+    !['Draft','Published'].includes(status || 'Published') ||
+    typeof starts_at !== 'string' ||
+    !Number.isFinite(Date.parse(starts_at)) ||
+    typeof deadline_at !== 'string' ||
+    !Number.isFinite(Date.parse(deadline_at)) ||
+    Date.parse(deadline_at) <= Date.parse(starts_at) ||
+    !Number.isInteger(timeLimit) ||
+    timeLimit < 1 || timeLimit > 240 ||
+    !Array.isArray(questions) ||
+    questions.length < 1 || questions.length > 100 ||
+    !['all','selected','top'].includes(target)
+  ) return bad(res,'Invalid assessment details.');
+
+  for (const question of questions) {
+    const marks = Number(question?.marks);
+
+    if (
+      !question ||
+      !allowedTypes.includes(question.type) ||
+      typeof question.question !== 'string' ||
+      !question.question.trim() ||
+      question.question.trim().length > 10000 ||
+      !Number.isFinite(marks) || marks <= 0 || marks > 1000
+    ) return bad(res,'Invalid question or marks.');
+
+    if (question.type === 'MCQ') {
+      if (
+        !Array.isArray(question.options) ||
+        question.options.length < 2 ||
+        question.options.length > 6 ||
+        question.options.some(o =>
+          !o || typeof o.key !== 'string' ||
+          !/^[A-F]$/.test(o.key) ||
+          typeof o.text !== 'string' ||
+          !o.text.trim() || o.text.length > 1000
+        ) ||
+        new Set(question.options.map(o => o.key)).size !== question.options.length ||
+        typeof question.correct_option !== 'string' ||
+        !question.options.some(o => o.key === question.correct_option)
+      ) return bad(res,'Invalid MCQ options or correct answer.');
+    } else if (
+      question.options != null ||
+      question.correct_option != null
+    ) {
+      return bad(res,'Only MCQ questions can have options and correct answers.');
+    }
+  }
+
+  let ids = [];
+  const limit = Number(topLimit ?? 10);
+
+  if (target === 'selected') {
+    if (
+      !Array.isArray(studentIds) ||
+      studentIds.length < 1 ||
+      studentIds.length > 1000 ||
+      studentIds.some(id => !Number.isSafeInteger(id) || id < 1) ||
+      new Set(studentIds).size !== studentIds.length
+    ) return bad(res,'Select at least one valid student.');
+
+    ids = studentIds;
+  }
+
+  if (target === 'top' &&
+      (!Number.isInteger(limit) || limit < 1 || limit > 1000)) {
+    return bad(res,'Invalid top performer limit.');
+  }
+
+  const client = await pool.connect();
+
+  try {
+    await client.query('BEGIN');
+
+    if (target === 'selected') {
+      const found = await client.query(
+        'SELECT id FROM users WHERE role=$1 AND id=ANY($2::int[])',
+        ['student',ids]
+      );
+
+      if (found.rowCount !== ids.length) {
+        await client.query('ROLLBACK');
+        return bad(res,'One or more selected students do not exist.');
+      }
+    }
+
+    const created = await client.query(`
+      INSERT INTO assessments
+        (created_by,title,description,status,starts_at,deadline_at,time_limit_minutes)
+      VALUES ($1,$2,$3,$4,$5,$6,$7)
+      RETURNING id,title,status,starts_at,deadline_at,time_limit_minutes
+    `,[
+      req.user.id,title.trim(),description?.trim() || null,
+      status || 'Published',starts_at,deadline_at,timeLimit
+    ]);
+
+    const assessment = created.rows[0];
+
+    for (let i = 0; i < questions.length; i++) {
+      const question = questions[i];
+
+      await client.query(`
+        INSERT INTO assessment_questions
+          (assessment_id,question_order,type,question,options,correct_option,marks)
+        VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7)
+      `,[
+        assessment.id,i + 1,question.type,question.question.trim(),
+        question.type === 'MCQ' ? JSON.stringify(question.options) : null,
+        question.type === 'MCQ' ? question.correct_option : null,
+        Number(question.marks)
+      ]);
+    }
+
+    let assigned;
+
+    if (target === 'all') {
+      assigned = await client.query(`
+        INSERT INTO assessment_assignments(assessment_id,student_id)
+        SELECT $1,id FROM users WHERE role='student'
+        RETURNING id
+      `,[assessment.id]);
+    } else if (target === 'selected') {
+      assigned = await client.query(`
+        INSERT INTO assessment_assignments(assessment_id,student_id)
+        SELECT $1,id FROM users
+        WHERE role='student' AND id=ANY($2::int[])
+        RETURNING id
+      `,[assessment.id,ids]);
+    } else {
+      assigned = await client.query(`
+        INSERT INTO assessment_assignments(assessment_id,student_id)
+        SELECT $1,id
+        FROM (
+          SELECT u.id
+          FROM users u
+          LEFT JOIN problems p ON p.user_id=u.id
+          WHERE u.role='student'
+          GROUP BY u.id
+          ORDER BY count(p.id) DESC,u.cgpa DESC NULLS LAST,u.id
+          LIMIT $2
+        ) top_students
+        RETURNING id
+      `,[assessment.id,limit]);
+    }
+
+    await client.query('COMMIT');
+
+    res.status(201).json({
+      ...assessment,
+      question_count:questions.length,
+      assigned_count:assigned.rowCount
+    });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}));
+
+
+// LIST ASSESSMENTS: ADMINS SEE ALL; STUDENTS SEE ASSIGNED ONLY
+A.get('/assessments', wrap(async (req, res) => {
+  if (req.user.role === 'admin') {
+    const assessments = await q(`
+      SELECT a.*,
+        count(DISTINCT aq.id)::int AS question_count,
+        count(DISTINCT aa.id)::int AS assigned_count,
+        count(DISTINCT aa.id) FILTER (WHERE aa.status='Submitted')::int AS submitted_count
+      FROM assessments a
+      LEFT JOIN assessment_questions aq ON aq.assessment_id=a.id
+      LEFT JOIN assessment_assignments aa ON aa.assessment_id=a.id
+      GROUP BY a.id
+      ORDER BY a.created_at DESC
+    `);
+    return res.json(assessments);
+  }
+
+  const assessments = await q(`
+    SELECT a.id,a.title,a.description,a.status,
+           a.starts_at,a.deadline_at,a.time_limit_minutes,
+           aa.id AS assignment_id,aa.status AS assignment_status,
+           aa.started_at,aa.expires_at,aa.submitted_at,
+           (SELECT count(*)::int FROM assessment_questions aq
+            WHERE aq.assessment_id=a.id) AS question_count
+    FROM assessment_assignments aa
+    JOIN assessments a ON a.id=aa.assessment_id
+    WHERE aa.student_id=$1 AND a.status='Published'
+    ORDER BY a.starts_at
+  `,[req.user.id]);
+
+  res.json(assessments);
+}));
+
+
+// STUDENT: START OR RESUME AN ASSIGNED ASSESSMENT
+A.post('/assessments/:id/start', wrap(async (req, res) => {
+  if (!/^[1-9]\d*$/.test(req.params.id)) {
+    return bad(res,'Invalid assessment ID.');
+  }
+
+  if (req.user.role !== 'student') {
+    return res.status(403).json({error:'Students only.'});
+  }
+
+  const client = await pool.connect();
+
+  try {
+    await client.query('BEGIN');
+
+    const result = await client.query(`
+      SELECT
+        aa.id AS assignment_id,
+        aa.status AS assignment_status,
+        aa.started_at,
+        aa.expires_at,
+        a.id AS assessment_id,
+        a.title,
+        a.description,
+        a.status AS assessment_status,
+        a.starts_at,
+        a.deadline_at,
+        a.time_limit_minutes,
+        now() AS current_time
+      FROM assessment_assignments aa
+      JOIN assessments a ON a.id=aa.assessment_id
+      WHERE a.id=$1 AND aa.student_id=$2
+      FOR UPDATE OF aa
+    `,[req.params.id,req.user.id]);
+
+    if (!result.rowCount) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({error:'Assigned assessment not found.'});
+    }
+
+    const attempt = result.rows[0];
+
+    if (attempt.assessment_status !== 'Published') {
+      await client.query('ROLLBACK');
+      return bad(res,'This assessment is not published.');
+    }
+
+    if (new Date(attempt.starts_at) > new Date(attempt.current_time)) {
+      await client.query('ROLLBACK');
+      return bad(res,'This assessment has not started yet.');
+    }
+
+    if (new Date(attempt.deadline_at) <= new Date(attempt.current_time)) {
+      await client.query(`
+        UPDATE assessment_assignments
+        SET status='Expired'
+        WHERE id=$1 AND status IN ('Assigned','In Progress')
+      `,[attempt.assignment_id]);
+
+      await client.query('COMMIT');
+      return bad(res,'The assessment deadline has passed.');
+    }
+
+    if (attempt.assignment_status === 'Submitted') {
+      await client.query('ROLLBACK');
+      return bad(res,'This assessment has already been submitted.');
+    }
+
+    if (attempt.assignment_status === 'Expired') {
+      await client.query('ROLLBACK');
+      return bad(res,'This assessment attempt has expired.');
+    }
+
+    if (attempt.assignment_status === 'Assigned') {
+      await client.query(`
+        UPDATE assessment_assignments
+        SET status='In Progress',
+            started_at=now(),
+            expires_at=LEAST(
+              now() + ($2 * interval '1 minute'),
+              $3::timestamptz
+            )
+        WHERE id=$1
+      `,[
+        attempt.assignment_id,
+        attempt.time_limit_minutes,
+        attempt.deadline_at
+      ]);
+    } else if (
+      !attempt.expires_at ||
+      new Date(attempt.expires_at) <= new Date(attempt.current_time)
+    ) {
+      await client.query(`
+        UPDATE assessment_assignments
+        SET status='Expired'
+        WHERE id=$1
+      `,[attempt.assignment_id]);
+
+      await client.query('COMMIT');
+      return bad(res,'Your assessment time has expired.');
+    }
+
+    const questions = await client.query(`
+      SELECT id,question_order,type,question,options,marks
+      FROM assessment_questions
+      WHERE assessment_id=$1
+      ORDER BY question_order
+    `,[attempt.assessment_id]);
+
+    await client.query('COMMIT');
+
+    const [updated] = await q(`
+      SELECT started_at,expires_at
+      FROM assessment_assignments
+      WHERE id=$1
+    `,[attempt.assignment_id]);
+
+    res.json({
+      assessment:{
+        id:attempt.assessment_id,
+        title:attempt.title,
+        description:attempt.description,
+        time_limit_minutes:attempt.time_limit_minutes,
+        deadline_at:attempt.deadline_at
+      },
+      assignment:{
+        id:attempt.assignment_id,
+        status:'In Progress',
+        started_at:updated.started_at,
+        expires_at:updated.expires_at
+      },
+      questions:questions.rows
+    });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}));
+
+
+// STUDENT: SUBMIT ASSESSMENT AND AUTO-GRADE MCQS
+A.post('/assessments/:id/submit', wrap(async (req, res) => {
+  if (!/^[1-9]\d*$/.test(req.params.id)) {
+    return bad(res,'Invalid assessment ID.');
+  }
+
+  if (req.user.role !== 'student') {
+    return res.status(403).json({error:'Students only.'});
+  }
+
+  const {answers} = req.body;
+
+  if (
+    !Array.isArray(answers) ||
+    answers.length > 100 ||
+    answers.some(a =>
+      !a ||
+      !Number.isSafeInteger(a.question_id) ||
+      a.question_id < 1 ||
+      typeof a.answer !== 'string' ||
+      a.answer.length > 20000
+    ) ||
+    new Set(answers.map(a => a.question_id)).size !== answers.length
+  ) return bad(res,'Invalid submitted answers.');
+
+  const client = await pool.connect();
+
+  try {
+    await client.query('BEGIN');
+
+    const result = await client.query(`
+      SELECT aa.id AS assignment_id,
+             aa.status AS assignment_status,
+             aa.expires_at,
+             a.id AS assessment_id,
+             a.status AS assessment_status,
+             a.deadline_at,
+             now() AS current_time
+      FROM assessment_assignments aa
+      JOIN assessments a ON a.id=aa.assessment_id
+      WHERE a.id=$1 AND aa.student_id=$2
+      FOR UPDATE OF aa
+    `,[req.params.id,req.user.id]);
+
+    if (!result.rowCount) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({error:'Assigned assessment not found.'});
+    }
+
+    const attempt = result.rows[0];
+
+    if (attempt.assessment_status !== 'Published') {
+      await client.query('ROLLBACK');
+      return bad(res,'This assessment is no longer accepting submissions.');
+    }
+
+    if (attempt.assignment_status !== 'In Progress') {
+      await client.query('ROLLBACK');
+      return bad(res,'This assessment is not accepting submissions.');
+    }
+
+    if (
+      !attempt.expires_at ||
+      new Date(attempt.expires_at) <= new Date(attempt.current_time) ||
+      new Date(attempt.deadline_at) <= new Date(attempt.current_time)
+    ) {
+      await client.query(`
+        UPDATE assessment_assignments
+        SET status='Expired'
+        WHERE id=$1
+      `,[attempt.assignment_id]);
+
+      await client.query('COMMIT');
+      return bad(res,'Your assessment time has expired.');
+    }
+
+    const questionResult = await client.query(`
+      SELECT id,type,options,correct_option,marks
+      FROM assessment_questions
+      WHERE assessment_id=$1
+      ORDER BY question_order
+    `,[attempt.assessment_id]);
+
+    const questionMap = new Map(
+      questionResult.rows.map(q => [q.id,q])
+    );
+
+    for (const answer of answers) {
+      const question = questionMap.get(answer.question_id);
+
+      if (!question) {
+        await client.query('ROLLBACK');
+        return bad(res,'An answer refers to an invalid question.');
+      }
+
+      if (
+        question.type === 'MCQ' &&
+        answer.answer !== '' &&
+        !question.options.some(o => o.key === answer.answer)
+      ) {
+        await client.query('ROLLBACK');
+        return bad(res,'An MCQ answer contains an invalid option.');
+      }
+    }
+
+    let autoScore = 0;
+
+    for (const question of questionResult.rows) {
+      const submitted = answers.find(
+        a => a.question_id === question.id
+      );
+
+      const answer = submitted?.answer ?? null;
+      let awarded = null;
+
+      if (question.type === 'MCQ') {
+        awarded = answer === question.correct_option
+          ? Number(question.marks)
+          : 0;
+
+        autoScore += awarded;
+      }
+
+      await client.query(`
+        INSERT INTO assessment_answers
+          (assignment_id,question_id,answer,marks_awarded)
+        VALUES ($1,$2,$3,$4)
+      `,[
+        attempt.assignment_id,
+        question.id,
+        answer,
+        awarded
+      ]);
+    }
+
+    const manualPending = questionResult.rows.filter(
+      q => q.type !== 'MCQ'
+    ).length;
+
+    await client.query(`
+      UPDATE assessment_assignments
+      SET status='Submitted',
+          submitted_at=now(),
+          auto_score=$2
+      WHERE id=$1
+    `,[attempt.assignment_id,autoScore]);
+
+    await client.query('COMMIT');
+
+    res.json({
+      ok:true,
+      message:'Assessment submitted successfully.',
+      auto_score:autoScore,
+      manual_questions_pending:manualPending,
+      total_questions:questionResult.rowCount
+    });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}));
+
+
+// ADMIN: VIEW ASSESSMENT RESULTS AND STUDENT ANSWERS
+A.get('/assessments/:id/results', admin, wrap(async (req, res) => {
+  if (!/^[1-9]\d*$/.test(req.params.id)) {
+    return bad(res,'Invalid assessment ID.');
+  }
+
+  const [assessment] = await q(`
+    SELECT id,title,description,status,starts_at,deadline_at,
+           time_limit_minutes,created_at
+    FROM assessments WHERE id=$1
+  `,[req.params.id]);
+
+  if (!assessment) {
+    return res.status(404).json({error:'Assessment not found.'});
+  }
+
+  const students = await q(`
+    SELECT aa.id AS assignment_id,aa.student_id,
+           u.name,u.email,u.branch,u.cgpa,
+           aa.status,aa.started_at,aa.expires_at,aa.submitted_at,
+           aa.auto_score,aa.manual_score,aa.feedback
+    FROM assessment_assignments aa
+    JOIN users u ON u.id=aa.student_id
+    WHERE aa.assessment_id=$1
+    ORDER BY u.name
+  `,[req.params.id]);
+
+  const answers = await q(`
+    SELECT ans.id AS answer_id,ans.assignment_id,
+           ans.question_id,ans.answer,
+           ans.marks_awarded,ans.feedback,ans.evaluated_at,
+           aq.question_order,aq.type,aq.question,aq.options,
+           aq.correct_option,aq.marks AS maximum_marks
+    FROM assessment_answers ans
+    JOIN assessment_questions aq ON aq.id=ans.question_id
+    JOIN assessment_assignments aa ON aa.id=ans.assignment_id
+    WHERE aa.assessment_id=$1
+    ORDER BY ans.assignment_id,aq.question_order
+  `,[req.params.id]);
+
+  res.json({assessment,students,answers});
+}));
+
+// ADMIN: MANUALLY GRADE CODING, TECHNICAL AND HR ANSWERS
+A.patch('/assessments/:id/answers/:answerId/grade', admin, wrap(async (req, res) => {
+  if (
+    !/^[1-9]\d*$/.test(req.params.id) ||
+    !/^[1-9]\d*$/.test(req.params.answerId)
+  ) return bad(res,'Invalid assessment or answer ID.');
+
+  const marks = Number(req.body.marks_awarded);
+  const feedback = req.body.feedback ?? null;
+
+  if (
+    !Number.isFinite(marks) || marks < 0 ||
+    (feedback !== null &&
+      (typeof feedback !== 'string' || feedback.length > 2000))
+  ) return bad(res,'Invalid marks or feedback.');
+
+  const client = await pool.connect();
+
+  try {
+    await client.query('BEGIN');
+
+    const result = await client.query(`
+      SELECT ans.id,ans.assignment_id,aq.type,aq.marks,
+             aa.status AS assignment_status
+      FROM assessment_answers ans
+      JOIN assessment_questions aq ON aq.id=ans.question_id
+      JOIN assessment_assignments aa ON aa.id=ans.assignment_id
+      WHERE aa.assessment_id=$1 AND ans.id=$2
+      FOR UPDATE OF ans,aa
+    `,[req.params.id,req.params.answerId]);
+
+    if (!result.rowCount) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({error:'Assessment answer not found.'});
+    }
+
+    const answer = result.rows[0];
+
+    if (answer.assignment_status !== 'Submitted') {
+      await client.query('ROLLBACK');
+      return bad(res,'Only submitted answers can be graded.');
+    }
+
+    if (answer.type === 'MCQ') {
+      await client.query('ROLLBACK');
+      return bad(res,'MCQ answers are graded automatically.');
+    }
+
+    if (marks > Number(answer.marks)) {
+      await client.query('ROLLBACK');
+      return bad(res,'Awarded marks cannot exceed maximum marks.');
+    }
+
+    await client.query(`
+      UPDATE assessment_answers
+      SET marks_awarded=$1,feedback=$2,evaluated_at=now()
+      WHERE id=$3
+    `,[marks,feedback?.trim() || null,req.params.answerId]);
+
+    const [score] = (await client.query(`
+      SELECT COALESCE(sum(ans.marks_awarded),0)::numeric AS manual_score
+      FROM assessment_answers ans
+      JOIN assessment_questions aq ON aq.id=ans.question_id
+      WHERE ans.assignment_id=$1 AND aq.type<>'MCQ'
+    `,[answer.assignment_id])).rows;
+
+    await client.query(`
+      UPDATE assessment_assignments
+      SET manual_score=$1
+      WHERE id=$2
+    `,[score.manual_score,answer.assignment_id]);
+
+    await client.query('COMMIT');
+
+    res.json({
+      ok:true,
+      answer_id:Number(req.params.answerId),
+      marks_awarded:marks,
+      manual_score:score.manual_score
+    });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
 }));
 
 A.get('/analytics/me',wrap(async(req,res)=>{const id=req.user.id;
