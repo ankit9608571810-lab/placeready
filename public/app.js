@@ -59,20 +59,35 @@ function weekChart(w){const m=Math.max(3,...w.map(x=>x.n));
 const pct=p=>p==null?'<span class="mut">No questions added yet</span>':`<div class="bar" style="flex:1;min-width:90px"><i style="width:${p}%"></i></div><b>${p}%</b>`;
 
 async function dash(){
- const mk=await api('GET','/mocks');
- const up=mk.filter(m=>!m.done&&new Date(m.scheduled_at)>new Date()).slice(0,3);
 
  if(user.role==='admin'){
+  const events=await api('GET','/interviews');
+  const upcoming=events
+   .filter(ev=>new Date(ev.scheduled_at)>new Date())
+.sort((a,b)=>new Date(a.scheduled_at)-new Date(b.scheduled_at))
+.slice(0,3);
+
   $('#v').innerHTML=`<div class="panel">
    <h2>Welcome, ${esc(user.name.split(' ')[0])}</h2>
    <p class="mut">Manage companies, mock interviews and student performance.</p>
   </div>
   <div class="panel">
-   <h3>Upcoming mock interviews</h3>
-   ${up.map(x=>`<div class="row"><span>${esc(x.type)}${x.company?' · '+esc(x.company):''}</span><span class="mut">${fmt(x.scheduled_at)}</span></div>`).join('')||'<p class="mut">Nothing scheduled.</p>'}
+   <h3>Upcoming scheduled interviews</h3>
+   ${upcoming.map(x=>`
+    <div class="row">
+     <div>
+      <b>${esc(x.type)}${x.company?' · '+esc(x.company):''}</b>
+      <div class="mut">${esc(x.interviewer)} · ${fmt(x.scheduled_at)}</div>
+      <div class="mut">Assigned students: ${x.students.length}</div>
+     </div>
+    </div>
+   `).join('')||'<p class="mut">Nothing scheduled.</p>'}
   </div>`;
   return;
  }
+
+ const mk=await api('GET','/mocks');
+ const up=mk.filter(m=>!m.done&&new Date(m.scheduled_at)>new Date()).slice(0,3);
 
  const[a,rd,pr]=await Promise.all([
   api('GET','/analytics/me'),
