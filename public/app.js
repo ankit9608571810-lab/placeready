@@ -15,7 +15,16 @@ const fmt=s=>new Date(s).toLocaleString('en',{dateStyle:'medium',timeStyle:'shor
 function authView(mode='login'){
  const su=mode==='signup';
  $('#app').innerHTML=`<div class="auth panel"><h1><span class="logo"><i>Place</i>Ready</span></h1>
- <p class="mut">Track practice, see what each company asks, and schedule mock interviews.</p>
+ <p class="mut">Track practice, seefunction render(){
+ function render(){
+ const tabs=[
+  ['dash','Dashboard'],
+  ...(user.role==='student'?[['code','Coding']]:[]),
+  ['co','Companies'],
+  ['mock','Mock interviews'],
+  ...(user.role==='admin'?[['batch','Batch']]:[]),
+  ['me','Profile']
+ ]; what each company asks, and schedule mock interviews.</p>
  <form id="af">${su?'<label>Full name<input id="n" required></label>':''}
  <label>Email<input id="e" type="email" required autocomplete="email"></label>
  <label>Password (8+ characters)<input id="p" type="password" minlength="8" required autocomplete="${su?'new-password':'current-password'}"></label>
@@ -33,8 +42,17 @@ function authView(mode='login'){
   try{user=await api('POST','/auth/'+mode,body);tab='dash';render()}catch(e){$('#er').textContent=e.message}}}
 
 const views={dash,code,co,mock,batch,me};
+
 function render(){
- const tabs=[['dash','Dashboard'],['code','Coding'],['co','Companies'],['mock','Mock interviews'],...(user.role==='admin'?[['batch','Batch']]:[]),['me','Profile']];
+ const tabs=[
+  ['dash','Dashboard'],
+  ...(user.role==='student'?[['code','Coding']]:[]),
+  ['co','Companies'],
+  ['mock','Mock interviews'],
+  ...(user.role==='admin'?[['batch','Batch']]:[]),
+  ['me','Profile']
+ ];
+
  $('#app').innerHTML=`<header class="top"><span class="logo"><i>Place</i>Ready</span><span><span class="mut">${esc(user.name)}</span> <button class="btn ghost sm" id="lo">Log out</button></span></header>
  <nav role="tablist">${tabs.map(([k,l])=>`<button role="tab" aria-selected="${tab===k}" data-t="${k}">${l}</button>`).join('')}</nav><div id="msg" role="status"></div><main id="v"></main>`;
  document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{tab=b.dataset.t;render()});
@@ -50,15 +68,35 @@ function weekChart(w){const m=Math.max(3,...w.map(x=>x.n));
 const pct=p=>p==null?'<span class="mut">No questions added yet</span>':`<div class="bar" style="flex:1;min-width:90px"><i style="width:${p}%"></i></div><b>${p}%</b>`;
 
 async function dash(){
- const[a,rd,pr,mk]=await Promise.all([api('GET','/analytics/me'),api('GET','/readiness'),api('GET','/problems'),api('GET','/mocks')]);
+ const mk=await api('GET','/mocks');
  const up=mk.filter(m=>!m.done&&new Date(m.scheduled_at)>new Date()).slice(0,3);
+
+ if(user.role==='admin'){
+  $('#v').innerHTML=`<div class="panel">
+   <h2>Welcome, ${esc(user.name.split(' ')[0])}</h2>
+   <p class="mut">Manage companies, mock interviews and student performance.</p>
+  </div>
+  <div class="panel">
+   <h3>Upcoming mock interviews</h3>
+   ${up.map(x=>`<div class="row"><span>${esc(x.type)}${x.company?' · '+esc(x.company):''}</span><span class="mut">${fmt(x.scheduled_at)}</span></div>`).join('')||'<p class="mut">Nothing scheduled.</p>'}
+  </div>`;
+  return;
+ }
+
+ const[a,rd,pr]=await Promise.all([
+  api('GET','/analytics/me'),
+  api('GET','/readiness'),
+  api('GET','/problems')
+ ]);
+
  $('#v').innerHTML=`<div class="panel"><h2>Hi ${esc(user.name.split(' ')[0])}, here’s where you stand</h2>
  <div class="grid"><div class="stat"><b>${a.total}</b><span>problems solved</span></div><div class="stat"><b>${streak(pr)}</b><span>day streak</span></div>
  <div class="stat"><b>${a.hard}</b><span>hard problems</span></div><div class="stat"><b>${a.mocks.avg_score??'–'}</b><span>average mock score /10</span></div></div></div>
  <div class="panel"><h3>Readiness by company</h3><p class="mut">Share of each company’s asked problems you have solved, weighted by how often they’re asked.</p>
  ${rd.map(c=>`<div class="row"><span style="min-width:140px"><b>${esc(c.name)}</b><br><span class="mut">${c.solved}/${c.asked} solved · drive ${day(c.drive_date)}</span></span>${pct(c.coverage_pct)}</div>`).join('')||'<p class="mut">No companies yet.</p>'}</div>
  <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(280px,1fr))"><div class="panel"><h3>Last 7 days</h3>${weekChart(a.week)}</div>
- <div class="panel"><h3>Next mock interviews</h3>${up.map(x=>`<div class="row"><span>${esc(x.type)}${x.company?' · '+esc(x.company):''}</span><span class="mut">${fmt(x.scheduled_at)}</span></div>`).join('')||'<p class="mut">Nothing scheduled. Book one in the Mock interviews tab.</p>'}</div></div>`}
+ <div class="panel"><h3>Next mock interviews</h3>${up.map(x=>`<div class="row"><span>${esc(x.type)}${x.company?' · '+esc(x.company):''}</span><span class="mut">${fmt(x.scheduled_at)}</span></div>`).join('')||'<p class="mut">Nothing scheduled. Book one in the Mock interviews tab.</p>'}</div></div>`;
+}
 
 async function code(){
  const[pr,a]=await Promise.all([api('GET','/problems'),api('GET','/analytics/me')]);
