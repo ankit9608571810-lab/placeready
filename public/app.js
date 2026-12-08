@@ -256,7 +256,7 @@ async function assessmentAdmin(students){
    publishButton.disabled=true;
    (async()=>{
     try{
-     await api('PATCH',`/assessments/${id}/publish`);
+     await api('PATCH',`/assessments/${id}/publish`,{});
      await load();
      say('Assessment published successfully.');
     }catch(err){
