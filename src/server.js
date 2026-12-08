@@ -688,9 +688,41 @@ A.get('/assessments', wrap(async (req, res) => {
            aa.id AS assignment_id,aa.status AS assignment_status,
            aa.started_at,aa.expires_at,aa.submitted_at,
            (SELECT count(*)::int FROM assessment_questions aq
-            WHERE aq.assessment_id=a.id) AS question_count
+            WHERE aq.assessment_id=a.id) AS question_count,
+           (
+             aa.status='Submitted' AND result.all_graded
+           ) AS results_released,
+           CASE WHEN aa.status='Submitted' AND result.all_graded
+             THEN aa.auto_score ELSE NULL END AS auto_score,
+           CASE WHEN aa.status='Submitted' AND result.all_graded
+             THEN aa.manual_score ELSE NULL END AS manual_score,
+           CASE WHEN aa.status='Submitted' AND result.all_graded
+             THEN aa.auto_score + aa.manual_score ELSE NULL END AS total_score,
+           CASE WHEN aa.status='Submitted' AND result.all_graded
+             THEN result.total_marks ELSE NULL END AS total_marks,
+           CASE WHEN aa.status='Submitted' AND result.all_graded
+             THEN result.grading_feedback ELSE NULL END AS grading_feedback
     FROM assessment_assignments aa
     JOIN assessments a ON a.id=aa.assessment_id
+    LEFT JOIN LATERAL (
+      SELECT
+        COALESCE(bool_and(q.type='MCQ' OR ans.marks_awarded IS NOT NULL),true) AS all_graded,
+        COALESCE(sum(q.marks),0) AS total_marks,
+        COALESCE(
+          json_agg(json_build_object(
+            'question_order',q.question_order,
+            'marks_awarded',ans.marks_awarded,
+            'maximum_marks',q.marks,
+            'feedback',ans.feedback
+          ) ORDER BY q.question_order)
+          FILTER (WHERE q.type <> 'MCQ'),
+          '[]'::json
+        ) AS grading_feedback
+      FROM assessment_questions q
+      LEFT JOIN assessment_answers ans
+        ON ans.question_id=q.id AND ans.assignment_id=aa.id
+      WHERE q.assessment_id=a.id
+    ) result ON true
     WHERE aa.student_id=$1 AND a.status='Published'
     ORDER BY a.starts_at
   `,[req.user.id]);

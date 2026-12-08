@@ -738,6 +738,26 @@ async function mock(){
         : ''}
       </span>
      </div>
+     ${a.assignment_status === 'Submitted'
+       ? (a.results_released
+          ? `<div class="panel">
+              <h3>Final Assessment Result</h3>
+              <div class="grid">
+               <div class="stat"><b>${Number(a.auto_score)}</b><span>MCQ Score</span></div>
+               <div class="stat"><b>${Number(a.manual_score)}</b><span>Written Score</span></div>
+               <div class="stat"><b>${Number(a.total_score)} / ${Number(a.total_marks)}</b><span>Total Score</span></div>
+              </div>
+              <h4>Admin Feedback</h4>
+              ${(a.grading_feedback || []).map(f => `
+                <div class="mut">
+                 Question ${Number(f.question_order)}:
+                 ${f.feedback ? esc(f.feedback) : 'No feedback provided'}
+                 · ${Number(f.marks_awarded)} / ${Number(f.maximum_marks)} marks
+                </div>
+              `).join('') || '<p class="mut">No written questions.</p>'}
+             </div>`
+          : '<p class="tag">Results Pending — Admin is checking your written answers.</p>')
+       : ''}
     `;
    }).join('') || '<p class="mut">No assessments assigned to you yet.</p>'}
   </div>
