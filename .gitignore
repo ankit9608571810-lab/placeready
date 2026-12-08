@@ -29,3 +29,9 @@ android/*.apk
 android/*.aab
 android/*.idsig
 android/*.log
+
+# Local backup files
+*.backup*
+
+# Local backup files
+*.backup*
