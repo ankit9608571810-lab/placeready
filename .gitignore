@@ -7,3 +7,25 @@ student-cookie.txt
 security-auth-test.sh
 security-auth-test.sh.save
 security-test.sh
+
+# Android generated/private files
+android/.gradle/
+android/**/build/
+android/local.properties
+android/*.keystore
+android/*.jks
+android/*.apk
+android/*.aab
+android/*.idsig
+android/*.log
+
+# Android generated/private files
+android/.gradle/
+android/**/build/
+android/local.properties
+android/*.keystore
+android/*.jks
+android/*.apk
+android/*.aab
+android/*.idsig
+android/*.log
