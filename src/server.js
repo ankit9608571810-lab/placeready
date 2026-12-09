@@ -4,10 +4,10 @@ import argon2 from 'argon2';
 import {q,pool} from './db.js';import {R as connect} from './connect.js';import {startAutoSync} from './leetcode.js';import {wrap,bad,auth,admin,sign,setCookie,BRANCHES,TOPICS,eligibility} from './util.js';
 if(!process.env.JWT_SECRET||process.env.JWT_SECRET.length<24)throw new Error('Set JWT_SECRET (24+ chars) in .env');
 const app=express();app.set('trust proxy',1);app.use(helmet(),express.json({limit:'50kb'}),cookieParser(),express.static('public'));
-// CSRF defence: cookies are SameSite=Lax and state-changing requests must be JSON.
 app.use('/api',(req,res,next)=>req.method!=='GET'&&req.method!=='DELETE'&&!req.is('json')?bad(res,'JSON required'):next());
 const limiter=rateLimit({windowMs:15*60*1000,limit:20,standardHeaders:true});
-const A=express.Router();app.use('/api',A);
+const apiLimiter=rateLimit({windowMs:15*60*1000,limit:200,standardHeaders:true});
+const A=express.Router();A.use(apiLimiter);app.use('/api',A);
 const pub=u=>({id:u.id,name:u.name,email:u.email,role:u.role,branch:u.branch,cgpa:+u.cgpa,backlogs:u.backlogs});
 const profileOk=b=>
     b &&
@@ -27,8 +27,8 @@ if (
     name.trim().length > 100 ||
 
     typeof email !== 'string' ||
-    !/^\S+@\S+\.\S+$/.test(email) ||
-    email.length > 254 ||
+  email.length > 254 ||
+  !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
 
     typeof password !== 'string' ||
     password.length < 8 ||
@@ -275,7 +275,7 @@ A.delete('/mocks/:id',wrap(async(req,res)=>{
 }));
 
 
-// ADMIN INTERVIEW SCHEDULING
+
 A.get('/interviews/students', admin, wrap(async (req, res) => {
   const students = await q(`
     SELECT id,name,email,branch,cgpa,backlogs
