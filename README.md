@@ -35,11 +35,7 @@ It also provides administrators with tools to manage students, companies, assess
 
 ---
 
-## Screenshots
 
-Screenshots of the application will be added here.
-
----
 
 ## Technology Stack
 
